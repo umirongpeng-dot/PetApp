@@ -1,0 +1,10 @@
+{
+  "name": "standalone-pet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "独立桌面宠物：不依赖 DSH，复用 dsh-pet 透明动画素材",
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/start.js"
+  }
+}

@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>桌宠面板</title>
+    <style>
+      body { margin: 0; font: 13px/1.5 'Microsoft YaHei', sans-serif; color: #223; background: #f7f9fc; }
+      header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #dde3ec; }
+      header button { padding: 5px 12px; border: 1px solid #c8d3e4; background: #fff; border-radius: 6px; cursor: pointer; }
+      header button.active { background: #3b7ddd; color: #fff; border-color: #3b7ddd; }
+      main { padding: 12px; height: calc(100vh - 54px); box-sizing: border-box; overflow: auto; }
+      section { display: none; }
+      section.active { display: block; }
+      #messages { height: 320px; overflow: auto; background: #fff; border: 1px solid #dde3ec; border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+      .msg { margin: 6px 0; padding: 6px 9px; border-radius: 8px; background: #eef3fb; max-width: 90%; }
+      .msg.me { margin-left: auto; background: #dcecff; }
+      .row { display: flex; gap: 6px; margin-bottom: 8px; }
+      input, textarea, select { font: inherit; padding: 6px 8px; border: 1px solid #ccd5e2; border-radius: 6px; background: #fff; }
+      input[type=text], input[type=password], input[type=number], input[type=datetime-local] { flex: 1; min-width: 0; }
+      textarea { width: 100%; height: 62px; box-sizing: border-box; resize: vertical; }
+      button.primary { padding: 6px 14px; border: 0; border-radius: 6px; background: #3b7ddd; color: #fff; cursor: pointer; }
+      button.plain { padding: 6px 10px; border: 1px solid #ccd5e2; border-radius: 6px; background: #fff; cursor: pointer; }
+      label.field { display: block; margin: 8px 0; }
+      label.field span { display: block; margin-bottom: 3px; color: #566; }
+      label.field input[type=text], label.field input[type=password], label.field input[type=number] { width: 100%; }
+      .todo { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #fff; border: 1px solid #e2e7ef; border-radius: 6px; margin-bottom: 6px; }
+      .todo.done span { text-decoration: line-through; color: #99a; }
+      .todo span { flex: 1; }
+      .hint { color: #778; font-size: 12px; margin-top: 8px; }
+      .sch-now { background: #eef4ff; border: 1px solid #cfe0ff; border-radius: 8px; padding: 8px 10px; margin: 8px 0 10px; color: #274; }
+      .sch-now .big { font-size: 15px; font-weight: 500; color: #235; }
+      .sch-now .sub { color: #567; }
+      .sch-table { border: 1px solid #dde3ec; border-radius: 8px; overflow: hidden; background: #fff; }
+      .sch-row { display: flex; align-items: stretch; min-height: 42px; border-bottom: 1px solid #eef1f6; }
+      .sch-row:last-child { border-bottom: 0; }
+      .sch-row.cur { background: #f0f7ff; box-shadow: inset 3px 0 0 #3b7ddd; }
+      .sch-row.done { opacity: .55; }
+      .sch-time { width: 96px; flex: none; padding: 8px; color: #557; font-variant-numeric: tabular-nums; font-size: 12px; border-right: 1px solid #eef1f6; }
+      .sch-body { flex: 1; padding: 7px 9px; }
+      .sch-name { font-weight: 500; color: #223; }
+      .sch-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-left: 6px; vertical-align: 1px; }
+      .tag-class { background: #e8f0ff; color: #3568b8; }
+      .tag-free { background: #e8f7ee; color: #2a8a55; }
+      .tag-sleep { background: #efeafb; color: #7250b8; }
+      .sch-skill { color: #667; font-size: 12px; margin-top: 2px; }
+      .sch-nowflag { color: #3b7ddd; font-size: 11px; margin-left: 6px; }
+      .tag-fixed { background: #fff0e2; color: #b5651d; }
+      .tag-auto { background: #e8f7ee; color: #2a8a55; }
+      .tag-sleepon { background: #efeafb; color: #7250b8; }
+      .btn-on { background: #7250b8 !important; color: #fff !important; border-color: #7250b8 !important; }
+      .sch-seg { border-bottom: 1px solid #eef1f6; }
+      .sch-seg:last-child { border-bottom: 0; }
+      .sch-seg-head { display: flex; align-items: center; gap: 6px; padding: 6px 9px; background: #f7f9fd; color: #445; font-size: 12px; }
+      .sch-seg-head[data-fold] { cursor: pointer; user-select: none; }
+      .sch-seg-head[data-fold]:hover { background: #eef4ff; }
+      .sch-caret { display: inline-block; width: 12px; color: #889; font-size: 10px; }
+      .sch-courses.collapsed { display: none; }
+      .sch-seg-head .rng { color: #889; font-variant-numeric: tabular-nums; }
+      .sch-course { display: flex; align-items: center; gap: 8px; padding: 5px 9px 5px 20px; font-size: 12px; cursor: pointer; }
+      .sch-course:hover { background: #f5f9ff; }
+      .sch-course.sel { background: #eaf2ff; box-shadow: inset 3px 0 0 #3b7ddd; }
+      .sch-course.cur { font-weight: 500; color: #235; }
+      .sch-course .no { width: 46px; color: #557; }
+      .sch-course .tm { width: 92px; color: #667; font-variant-numeric: tabular-nums; }
+      .sch-course .sk { flex: 1; }
+      .sch-course.rest { color: #99a; cursor: default; padding-left: 34px; }
+      .sch-course.rest:hover { background: transparent; }
+      .sch-free-note { padding: 5px 9px 5px 20px; color: #889; font-size: 12px; }
+      .trait-chip { display: inline-block; padding: 3px 9px; margin: 3px 4px 3px 0; border-radius: 12px; font-size: 12px; }
+      .trait-auto { background: #e8f0ff; color: #3568b8; }
+      .trait-host { background: #fff0e2; color: #b5651d; }
+      .trait-revise { background: #efeafb; color: #7250b8; }
+      .mem-list { max-height: 430px; overflow: auto; background: #fff; border: 1px solid #dde3ec; border-radius: 8px; }
+      .mem-row { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-bottom: 1px solid #eef1f6; font-size: 13px; }
+      .mem-row:last-child { border-bottom: none; }
+      .mem-row .mtext { flex: 1; line-height: 1.5; word-break: break-all; }
+      .mem-row .mmeta { color: #889; font-size: 11px; white-space: nowrap; padding-top: 2px; }
+      .mem-row .mact { display: flex; gap: 4px; }
+      .mem-row .mact button { padding: 2px 7px; font-size: 12px; }
+      .mem-badge { display: inline-block; padding: 1px 6px; margin-right: 4px; border-radius: 9px; font-size: 11px; background: #eef2f8; color: #557; }
+      .mem-badge.pin { background: #fff0e2; color: #b5651d; }
+      .mem-badge.host { background: #e8f0ff; color: #3568b8; }
+      .mem-badge.dream { background: #efeafb; color: #7250b8; }
+      .mem-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+      .mem-tag { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #f2f5f9; color: #4a5568; border: 1px solid #e2e8f0; cursor: pointer; }
+      .mem-tag.ent { background: #e8f4ec; color: #2f6b45; border-color: #d3e8dc; }
+      .mem-tag.top { background: #eef3fb; color: #3a5c8c; border-color: #dbe4f2; }
+      .mem-tag.on { outline: 2px solid #3a5c8c; font-weight: 600; }
+      .mem-tag small { opacity: .6; margin-left: 3px; }
+      .lbl { display: inline-block; padding: 0 5px; margin-right: 4px; border-radius: 8px; font-size: 11px; }
+      .lbl.ent { background: #e8f4ec; color: #2f6b45; }
+      .lbl.top { background: #eef3fb; color: #3a5c8c; }
+      .mind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .mind-card { background: #fff; border: 1px solid #dde3ec; border-radius: 8px; padding: 10px; }
+      .mind-num { font-size: 22px; font-weight: 600; color: #2b3a55; line-height: 1.2; }
+      .mind-label { font-size: 12px; color: #8892a4; margin-top: 2px; }
+      .bar { height: 6px; background: #eef1f6; border-radius: 3px; overflow: hidden; margin-top: 6px; }
+      .bar > i { display: block; height: 100%; background: #6b8afd; }
+      .bar.hot > i { background: #e2705a; }
+      .mind-kv { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #55617a; }
+      .mind-kv b { color: #2b3a55; font-weight: 600; }
+      .mind-verdict { font-size: 13px; color: #2b3a55; }
+      .mind-verdict small { color: #8892a4; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <button data-tab="chat">对话</button>
+      <button data-tab="todo">待办</button>
+      <button data-tab="schedule">班排表</button>
+      <button data-tab="persona">人格</button>
+      <button data-tab="memory">记忆</button>
+      <button data-tab="mind">内心</button>
+      <button data-tab="settings">设置</button>
+      <button id="close" style="margin-left:auto">关闭</button>
+    </header>
+    <main>
+      <section id="chat">
+        <div id="messages"></div>
+        <div class="row"><input id="chatInput" type="text" placeholder="跟宠物说点什么…" /><button id="send" class="primary">发送</button></div>
+        <div class="hint">需要先在「设置」里填 OpenAI 兼容接口的 Base URL、API Key 和模型名。</div>
+      </section>
+      <section id="todo">
+        <div class="row"><input id="todoText" type="text" placeholder="要做什么？" /><input id="todoDue" type="datetime-local" /><button id="addTodo" class="primary">添加</button></div>
+        <div id="todos"></div>
+        <div class="hint">临近到期时宠物会主动提醒；点两次删除才会移除。</div>
+      </section>
+      <section id="schedule">
+        <div class="row" style="align-items:center">
+          <strong style="font-size:15px">今日作息</strong>
+          <span id="schClock" style="margin-left:auto;color:#566;font-variant-numeric:tabular-nums"></span>
+          <button id="schToggle" class="plain">开启</button>
+          <button id="schRefresh" class="plain">刷新</button>
+        </div>
+        <div id="schNow" class="sch-now">加载中…</div>
+        <div id="schTable" class="sch-table"></div>
+
+        <div id="schLessonBox" style="margin-top:12px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">课节排课 <span id="schSlotTag" class="sch-tag tag-class"></span></div>
+          <div class="row">
+            <select id="schSkill" style="flex:1"></select>
+            <button id="schSetFixed" class="primary">设为固定课</button>
+            <button id="schSetAuto" class="plain">自由选课</button>
+            <button id="schClearLesson" class="plain">清空</button>
+          </div>
+          <div class="hint" style="margin-top:5px">点上方任意一节「上课」行选中后操作。固定课=宿主指定宠物不能改；自由选课=宠物自己安排。课间10分钟不可排课（宠物自主）。</div>
+        </div>
+
+        <div id="schSleepBox" style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">长休息强制睡觉</div>
+          <div id="schSleepBtns" class="row" style="flex-wrap:wrap"></div>
+          <div class="hint" style="margin-top:5px">午休/放学后/就寝本由宠物自由决定；宿主仅能强制某段睡觉或取消。课间10分钟无法干涉。</div>
+        </div>
+
+        <label class="field" style="margin-top:12px">
+          <span>就寝时间</span>
+          <div class="row" style="align-items:center">
+            <input id="schBedtime" type="time" value="21:00" style="flex:none;width:110px" />
+            <button id="schSetBedtime" class="primary">应用</button>
+          </div>
+        </label>
+      </section>
+      <section id="persona">
+        <div class="row" style="align-items:center">
+          <strong style="font-size:15px">人格档案</strong>
+          <span id="psState" style="margin-left:auto;color:#889;font-size:12px"></span>
+          <button id="psRefresh" class="plain">刷新</button>
+        </div>
+        <div id="psEmpty" style="margin-top:10px;padding:12px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">生成初始人格（一次性，生成后只读）</div>
+          <label class="field"><span>名字（必填 · 同时是抽取特质的种子，同名必得同一性格）</span>
+            <input id="psName0" type="text" placeholder="如：小蟹" />
+          </label>
+          <div class="row">
+            <select id="psZodiac"><option>鼠</option><option>牛</option><option>虎</option><option>兔</option><option>龙</option><option>蛇</option><option>马</option><option>羊</option><option>猴</option><option>鸡</option><option>狗</option><option>猪</option></select>
+            <select id="psBlood"><option>A</option><option>B</option><option>AB</option><option>O</option></select>
+            <select id="psSign"><option>白羊</option><option>金牛</option><option>双子</option><option>巨蟹</option><option>狮子</option><option>处女</option><option>天秤</option><option>天蝎</option><option>射手</option><option>摩羯</option><option>水瓶</option><option>双鱼</option></select>
+          </div>
+          <label class="field"><span>宿主自选 1 个特质（限二级库内：可点名，也可让系统池内随机）</span>
+            <div class="row"><input id="psKeyword" type="text" placeholder="如：和气、好奇、恋安逸" /><button id="psSearch" class="plain">检索</button></div>
+            <select id="psHostTrait" style="width:100%;margin-top:5px"><option value="">（不选，只按名字抽 3 个）</option><option value="random">池内随机挑一个</option></select>
+          </label>
+          <button id="psGenerate" class="primary">生成并固化</button>
+          <div class="hint">名字作种子在二级库内确定性抽 3 个 + 宿主自选 1 个 = 初始 4 槽（上限 9）。模型只补「说话风格 + 情绪基调」；特质不由模型决定。</div>
+        </div>
+        <div id="psBody" style="display:none;margin-top:10px">
+          <div style="padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+            <div class="row" style="align-items:center">
+              <span style="color:#566">名字（宿主独占）</span>
+              <input id="psName" type="text" style="flex:1" />
+              <button id="psSetName" class="primary">保存</button>
+            </div>
+            <div class="hint" style="margin-top:2px">改名只改称呼，<b>不会重抽特质</b>——名字仅在首次生成时作种子。</div>
+            <div id="psTraits" style="margin-top:10px"></div>
+            <div id="psMeta" class="hint"></div>
+          </div>
+          <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+            <div style="font-weight:500;margin-bottom:6px">二级库（命名固化，历史修正只在此池内补位）</div>
+            <div id="psPool" class="hint" style="max-height:140px;overflow:auto"></div>
+          </div>
+          <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+            <div style="font-weight:500;margin-bottom:6px">变更日志（留痕，禁止静默）</div>
+            <div id="psLedger" class="hint" style="max-height:160px;overflow:auto"></div>
+          </div>
+          <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+            <div style="font-weight:500;margin-bottom:6px">历史修正（意图长期违背黑名单时触发，阈值3次）</div>
+            <div class="row"><select id="psReviseTrait" style="flex:1"></select><button id="psRevise" class="plain">销账并补位</button></div>
+            <div class="hint">演示入口：正常应由思维性模块在"想做但被黑名单拦下"累计后自动调用。</div>
+          </div>
+        </div>
+      </section>
+      <section id="memory">
+        <div class="row" style="align-items:center">
+          <strong style="font-size:15px">记忆库</strong>
+          <span id="memStat" style="margin-left:auto;color:#889;font-size:12px"></span>
+          <button id="memRefresh" class="plain">刷新</button>
+        </div>
+        <div class="hint" style="margin:6px 0 8px">
+          总库全量保留、永不检索；活跃层按权重召回；低于阈值降级进遗忘层，只有做梦能追回。
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <select id="memLayer" style="width:120px">
+            <option value="active">活跃层</option>
+            <option value="forgetting">遗忘层</option>
+            <option value="audit">销账留痕</option>
+          </select>
+          <input id="memQuery" type="text" placeholder="按关键词过滤，或填一句话测试召回" style="flex:1" />
+          <button id="memSearch" class="plain">过滤</button>
+          <button id="memRecall" class="plain">测试召回</button>
+        </div>
+        <div id="memTags" class="mem-tags"></div>
+        <div id="memRecallOut" class="hint" style="margin-bottom:8px"></div>
+        <div id="memList" class="mem-list"></div>
+        <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">宿主手动记一条</div>
+          <div class="row"><input id="memNew" type="text" placeholder="如：我对花生过敏" style="flex:1" /><button id="memAdd" class="primary">记下</button></div>
+          <div class="hint">手动写入按"值得记的"档位存（高权重、长半衰），并自动加宿主标识。</div>
+        </div>
+        <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">维护（正常由定时器自动跑，这里是手动入口）</div>
+          <div class="row">
+            <button id="memPack" class="plain">日结打包昨天</button>
+            <button id="memForget" class="plain">推进遗忘层</button>
+            <button id="memDream" class="plain">做一次梦（追回）</button>
+          </div>
+          <div id="memOut" class="hint" style="margin-top:6px"></div>
+        </div>
+      </section>
+      <section id="mind">
+        <div class="row" style="align-items:center">
+          <strong style="font-size:15px">内心状态</strong>
+          <span id="mindAt" style="margin-left:auto;color:#889;font-size:12px"></span>
+          <button id="mindRefresh" class="plain">刷新</button>
+        </div>
+        <div class="hint" style="margin:6px 0 8px">
+          岛叶给状态、显著性决定值不值得动、闸门管频次与静默；只有过了闸才调一次模型做选择题。
+        </div>
+        <div class="mind-grid">
+          <div class="mind-card">
+            <div class="mind-num" id="mindBoredom">—</div>
+            <div class="mind-label">无聊（想找事线 <span id="mindT1">—</span> / 想找人线 <span id="mindT2">—</span>）</div>
+            <div class="bar" id="mindBoredomBar"><i></i></div>
+          </div>
+          <div class="mind-card">
+            <div class="mind-num" id="mindEnergy">—</div>
+            <div class="mind-label">精力（floor <span id="mindFloor">—</span>，<span id="mindPhase">—</span>）</div>
+            <div class="bar" id="mindEnergyBar"><i></i></div>
+          </div>
+          <div class="mind-card">
+            <div class="mind-num" id="mindMental">—</div>
+            <div class="mind-label">此刻心情（valence <span id="mindValence">—</span>）</div>
+          </div>
+          <div class="mind-card">
+            <div class="mind-num" id="mindSalience">—</div>
+            <div class="mind-label">显著性（闸门 <span id="mindGate">—</span>）</div>
+          </div>
+        </div>
+        <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div class="mind-kv">
+            <span>空闲 <b id="mindIdle">—</b> h</span>
+            <span>开口速率 <b id="mindRate">—</b> 次/h</span>
+            <span>特质计数 话多<b id="mindC1">0</b>/话少<b id="mindC2">0</b>/活泼<b id="mindC3">0</b></span>
+            <span>作息 <b id="mindSeg">—</b></span>
+          </div>
+        </div>
+        <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">最近一次决策</div>
+          <div id="mindVerdict" class="mind-verdict">还没有决策记录。</div>
+        </div>
+        <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div class="row" style="margin-bottom:6px">
+            <button id="mindThink" class="primary">强制想一次</button>
+            <button id="mindReset" class="plain">重置互动计时</button>
+            <button id="mindRoll" class="plain">跑一次日结</button>
+          </div>
+          <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0">
+            <input id="mindEnabled" type="checkbox" style="flex:none" /><span style="margin:0">启用思维层（关掉退回纯班排表）</span>
+          </label>
+          <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0">
+            <input id="mindUseModel" type="checkbox" style="flex:none" /><span style="margin:0">前额叶调用模型（关掉=纯规则裁决）</span>
+          </label>
+          <div class="row" style="margin-top:6px">
+            <label class="field" style="flex:1"><span>θ_val 情绪线</span><input id="mindTheta" type="number" step="0.05" min="0.1" max="1" /></label>
+            <label class="field" style="flex:1"><span>安静系数</span><input id="mindQuiet" type="number" step="0.1" min="0.1" max="2" /></label>
+            <button id="mindSaveCfg" class="plain">保存</button>
+          </div>
+          <div id="mindOut" class="hint" style="margin-top:6px"></div>
+        </div>
+        <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">人格演化（黑名单 → 待替换）</div>
+          <div id="mindPending" class="hint">（无待替换特质）</div>
+          <div id="mindLedger" class="hint" style="margin-top:6px"></div>
+        </div>
+      </section>
+      <section id="settings">
+        <div style="padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px;margin-bottom:12px">
+          <div style="font-weight:500;margin-bottom:6px">程序与数据（安装级）</div>
+          <label class="field"><span>程序位置（换版本只动这里，数据不受影响）</span>
+            <div class="row"><input id="envInstall" type="text" readonly style="flex:1" /><button id="envOpenInstall" class="plain">打开</button><button id="envMove" class="plain">更改</button></div>
+          </label>
+          <label class="field"><span>记忆地址（人格档案 + 记忆库都放这里；默认 桌面\桌宠记忆）</span>
+            <div class="row"><input id="envData" type="text" readonly style="flex:1" /><button id="envOpenData" class="plain">打开</button><button id="envChooseData" class="plain">更改</button></div>
+          </label>
+          <div class="row"><button id="envResetData" class="plain">恢复默认地址</button></div>
+          <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0">
+            <input id="envAutostart" type="checkbox" style="flex:none" /><span style="margin:0">开机自动启动</span>
+          </label>
+          <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0">
+            <input id="envRecordQ" type="checkbox" style="flex:none" /><span style="margin:0">把问句也记进记忆库（默认关闭：问句只当检索线索，不当事实）</span>
+          </label>
+          <div id="envOut" class="hint"></div>
+        </div>
+        <label class="field"><span>宠物名字</span><input id="petName" type="text" /></label>
+        <label class="field"><span>显示宽度（px，高度按 16:9）</span><input id="petSize" type="number" min="160" max="600" /></label>
+        <label class="field"><span>固定在原地（不漫游）</span><input id="petFixed" type="checkbox" /></label>
+        <label class="field"><span>人设 / 说话风格</span><textarea id="persona"></textarea></label>
+        <label class="field"><span>碎碎念周期（秒）</span><input id="whisperSec" type="number" min="30" /></label>
+        <label class="field"><span>模型 Base URL</span><input id="baseURL" type="text" /></label>
+        <label class="field"><span>API Key</span><input id="apiKey" type="password" /></label>
+        <label class="field"><span>模型名</span><input id="model" type="text" /></label>
+        <label class="field"><span>本地 HTTP API 端口</span><input id="httpPort" type="number" min="1024" max="65535" /></label>
+        <label class="field"><span>启用本地 HTTP API</span><input id="httpEnabled" type="checkbox" /></label>
+        <div class="row" style="margin-top:12px">
+          <button id="save" class="primary">保存设置</button>
+          <button id="addPet" class="plain">添加一只宠物</button>
+          <button id="removePet" class="plain">删除当前宠物</button>
+        </div>
+        <div id="status" class="hint"></div>
+      </section>
+    </main>
+    <script src="panel.js"></script>
+  </body>
+</html>

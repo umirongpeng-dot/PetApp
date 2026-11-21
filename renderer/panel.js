@@ -1,0 +1,727 @@
+const params = new URLSearchParams(location.search);
+const petId = params.get('pet') || 'pet-1';
+const $ = (id) => document.getElementById(id);
+
+let cfg = null;
+let pet = null;
+let pendingDelete = null;
+
+function showTab(name) {
+  document.querySelectorAll('header button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('main section').forEach((s) => s.classList.toggle('active', s.id === name));
+}
+
+document.querySelectorAll('header button[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('close').addEventListener('click', () => petApi.closePanel());
+
+function appendMsg(who, text) {
+  const div = document.createElement('div');
+  div.className = 'msg' + (who === '你' ? ' me' : '');
+  div.textContent = who + '：' + text;
+  $('messages').appendChild(div);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+async function sendChat() {
+  const text = $('chatInput').value.trim();
+  if (!text) return;
+  $('chatInput').value = '';
+  appendMsg('你', text);
+  const result = await petApi.sendChat(text, petId);
+  appendMsg('宠物', result.reply);
+  petApi.speakToPet(result.reply, petId);
+}
+
+$('send').addEventListener('click', sendChat);
+$('chatInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') sendChat();
+});
+
+function todoKey() {
+  return 'standalone-pet-todos-' + petId;
+}
+
+function loadTodos() {
+  try {
+    return JSON.parse(localStorage.getItem(todoKey()) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveTodos(list) {
+  localStorage.setItem(todoKey(), JSON.stringify(list));
+  renderTodos();
+}
+
+function renderTodos() {
+  const list = loadTodos().sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    return (a.due || '9999').localeCompare(b.due || '9999');
+  });
+  $('todos').innerHTML = '';
+  for (const item of list) {
+    const row = document.createElement('div');
+    row.className = 'todo' + (item.done ? ' done' : '');
+    const span = document.createElement('span');
+    span.textContent = item.text + (item.due ? '（' + item.due.replace('T', ' ') + '）' : '');
+    const done = document.createElement('button');
+    done.className = 'plain';
+    done.textContent = item.done ? '撤销' : '完成';
+    done.onclick = () => {
+      item.done = !item.done;
+      saveTodos(list);
+    };
+    const del = document.createElement('button');
+    del.className = 'plain';
+    del.textContent = pendingDelete === item.id ? '确认删除' : '删除';
+    del.onclick = () => {
+      if (pendingDelete === item.id) {
+        pendingDelete = null;
+        saveTodos(list.filter((t) => t.id !== item.id));
+      } else {
+        pendingDelete = item.id;
+        renderTodos();
+      }
+    };
+    row.append(span, done, del);
+    $('todos').appendChild(row);
+  }
+}
+
+$('addTodo').addEventListener('click', () => {
+  const text = $('todoText').value.trim();
+  if (!text) return;
+  const list = loadTodos();
+  list.push({ id: String(Date.now()), text, due: $('todoDue').value || '', done: false, reminded: false });
+  saveTodos(list);
+  $('todoText').value = '';
+  $('todoDue').value = '';
+});
+
+setInterval(() => {
+  const now = Date.now();
+  for (const item of loadTodos()) {
+    if (item.done || item.reminded || !item.due) continue;
+    const diff = new Date(item.due).getTime() - now;
+    if (diff <= 5 * 60 * 1000) {
+      petApi.speakToPet('提醒一下：' + item.text, petId);
+      item.reminded = true;
+      const list = loadTodos();
+      const target = list.find((t) => t.id === item.id);
+      if (target) target.reminded = true;
+      saveTodos(list);
+    }
+  }
+}, 30000);
+
+function fillSettings() {
+  $('petName').value = pet.name || '';
+  $('petSize').value = pet.size || 320;
+  $('petFixed').checked = Boolean(pet.fixed);
+  $('persona').value = pet.persona || '';
+  $('whisperSec').value = cfg.whisperIntervalSec || 300;
+  $('baseURL').value = cfg.chat.baseURL || '';
+  $('apiKey').value = cfg.chat.apiKey || '';
+  $('model').value = cfg.chat.model || '';
+  $('httpPort').value = cfg.http.port || 7340;
+  $('httpEnabled').checked = cfg.http.enabled !== false;
+}
+
+$('save').addEventListener('click', async () => {
+  const next = JSON.parse(JSON.stringify(cfg));
+  const target = next.pets.find((p) => p.id === petId) || next.pets[0];
+  target.name = $('petName').value.trim() || target.name;
+  target.size = Math.max(160, Math.min(600, Number($('petSize').value) || 320));
+  target.fixed = $('petFixed').checked;
+  target.persona = $('persona').value;
+  next.whisperIntervalSec = Math.max(30, Number($('whisperSec').value) || 300);
+  next.chat.baseURL = $('baseURL').value.trim();
+  next.chat.apiKey = $('apiKey').value.trim();
+  next.chat.model = $('model').value.trim();
+  next.http.port = Number($('httpPort').value) || 7340;
+  next.http.enabled = $('httpEnabled').checked;
+  cfg = await petApi.setConfig(next);
+  pet = cfg.pets.find((p) => p.id === petId) || cfg.pets[0];
+  $('status').textContent = '已保存。HTTP 端口改动需重启应用生效。';
+});
+
+$('addPet').addEventListener('click', async () => {
+  const next = JSON.parse(JSON.stringify(cfg));
+  const id = 'pet-' + Date.now();
+  next.pets.push({
+    id,
+    name: '新宠物 ' + (next.pets.length + 1),
+    size: 320,
+    x: null,
+    y: null,
+    fixed: false,
+    persona: next.pets[0].persona,
+  });
+  cfg = await petApi.setConfig(next);
+  $('status').textContent = '已添加宠物，窗口已创建。';
+});
+
+$('removePet').addEventListener('click', async () => {
+  if (cfg.pets.length <= 1) {
+    $('status').textContent = '至少保留一只宠物。';
+    return;
+  }
+  const next = JSON.parse(JSON.stringify(cfg));
+  next.pets = next.pets.filter((p) => p.id !== petId);
+  await petApi.setConfig(next);
+  petApi.closePanel();
+});
+
+// === 班排表（课程表 UI，走本地 HTTP /schedule）===
+let schState = null;
+const schBase = () => 'http://127.0.0.1:' + ((cfg && cfg.http && cfg.http.port) || 7340) + '/schedule';
+
+async function schFetch(action, extra) {
+  try {
+    const opt = action
+      ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ action }, extra || {})) }
+      : {};
+    const r = await fetch(schBase(), opt);
+    return await r.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+function kindTag(kind) {
+  if (kind === 'class') return '<span class="sch-tag tag-class">上课</span>';
+  if (kind === 'free') return '<span class="sch-tag tag-free">自由</span>';
+  return '<span class="sch-tag tag-sleep">就寝</span>';
+}
+const REST_SEGS = [
+  { id: 'noon', name: '午休' },
+  { id: 'afterschool', name: '放学后' },
+  { id: 'sleep', name: '就寝' },
+];
+let selHour = null; // 当前选中的课节(本地小时)
+const schCollapsed = new Set(); // 被折叠的上课段 id（默认全部展开）
+
+async function renderSchedule() {
+  const d = await schFetch(null);
+  if (!d.ok) { $('schNow').textContent = '读取失败：' + (d.error || '请确认 HTTP API 已开启'); return; }
+  schState = d;
+  const now = d.now;
+  const curId = now.segment.id;
+  const plan = d.previewPlan || d.plan;
+  const planName = plan && plan.skill ? plan.skill.name : '—';
+  const kindLabel = { fixed: '固定课', auto: '自由选课', break: '课间自主', free: '自由时间', sleep: '强制睡觉' };
+
+  $('schClock').textContent = '现在 ' + new Date().toTimeString().slice(0, 5);
+  $('schNow').innerHTML =
+    '<div class="big">' + now.segment.name + ' · ' + (now.segment.kind === 'class' ? (now.phase === 'action' ? '上课中' : '课间休息') : '自由时段') + '</div>' +
+    '<div class="sub">本阶段剩余 ' + now.remainMin + ' 分钟　|　宠物正在：' + (d.enabled ? planName : '（自动排程未开启）') +
+    (plan && d.enabled ? '　<span class="sch-tag ' + (plan.kind === 'fixed' ? 'tag-fixed' : plan.kind === 'sleep' ? 'tag-sleepon' : 'tag-auto') + '">' + (kindLabel[plan.kind] || plan.kind) + '</span>' : '') + '</div>';
+  $('schToggle').textContent = d.enabled ? '关闭自动排程' : '开启自动排程';
+  $('schBedtime').value = d.bedtime || '21:00';
+
+  // 课表：按段分组，上课段展开每节课(上课行+课间行)
+  if (selHour === null) selHour = now.hour;
+  const isCurCourse = (c) => c.hour === now.hour && now.segment.kind === 'class';
+  $('schTable').innerHTML = d.timetable.map((s) => {
+    const isCurSeg = s.id === curId;
+    let inner;
+    if (s.kind === 'class') {
+      const folded = schCollapsed.has(s.id);
+      const courseRows = s.courses.map((c) => {
+        if (c.rest) {
+          return '<div class="sch-course rest"><span class="no">课间</span><span class="tm">' + c.start + '-' + c.end + '</span><span class="sk">桌宠自主 · 宿主无法干涉</span></div>';
+        }
+        const selected = c.hour === selHour;
+        const isCur = isCurSeg && isCurCourse(c);
+        const lesson = (d.lessons || {})[c.hour];
+        let sk = '<span style="color:#99a">宠物自主</span>';
+        if (lesson && lesson.kind === 'fixed') sk = '<span class="sch-tag tag-fixed">固定课</span> ' + (c.skillName || '');
+        else if (lesson && lesson.kind === 'auto') sk = '<span class="sch-tag tag-auto">自由选课</span>';
+        return '<div class="sch-course' + (selected ? ' sel' : '') + (isCur ? ' cur' : '') + '" data-hour="' + c.hour + '">' +
+          '<span class="no">第' + c.no + '节</span><span class="tm">' + c.start + '-' + c.end + '</span>' +
+          '<span class="sk">' + sk + '</span>' + (isCur ? '<span class="sch-nowflag">● 当前</span>' : '') + '</div>';
+      }).join('');
+      const fixedCount = s.courses.filter((c) => !c.rest && c.lesson && c.lesson.kind === 'fixed').length;
+      const summary = folded && fixedCount ? ' · ' + fixedCount + '节固定课' : '';
+      inner = '<div class="sch-seg-head" data-fold="' + s.id + '">' +
+        '<span class="sch-caret">' + (folded ? '▶' : '▼') + '</span>' +
+        '<span class="sch-name" style="font-weight:500">' + s.name + '</span>' + kindTag(s.kind) +
+        '<span class="rng" style="margin-left:auto">' + s.start + ' - ' + s.end + '</span>' +
+        (folded ? '<span class="sch-tag">' + s.courses.filter((c) => !c.rest).length + '节课' + summary + '</span>' : '') +
+        (isCurSeg ? '<span class="sch-nowflag">● 当前段</span>' : '') + '</div>' +
+        '<div class="sch-courses' + (folded ? ' collapsed' : '') + '">' + courseRows + '</div>';
+    } else {
+      const fsTag = s.forcedSleep ? '<span class="sch-tag tag-sleepon">已强制睡觉</span>' : '';
+      inner = '<div class="sch-seg-head"><span class="sch-name" style="font-weight:500">' + s.name + '</span>' + kindTag(s.kind) +
+        '<span class="rng" style="margin-left:auto">' + s.start + ' - ' + s.end + '</span>' +
+        (isCurSeg ? '<span class="sch-nowflag">● 当前段</span>' : '') + '</div>' +
+        '<div class="sch-free-note">' + (s.forcedSleep ? '宿主强制睡觉' : '桌宠自由决定做什么') + ' ' + fsTag + '</div>';
+    }
+    return '<div class="sch-seg">' + inner + '</div>';
+  }).join('');
+
+  // 课节点击选中
+  $('schTable').querySelectorAll('.sch-course[data-hour]').forEach((el) => {
+    el.onclick = () => { selHour = Number(el.dataset.hour); renderSchedule(); };
+  });
+  // 上课段头部点击折叠/展开
+  $('schTable').querySelectorAll('.sch-seg-head[data-fold]').forEach((el) => {
+    el.onclick = () => {
+      const id = el.dataset.fold;
+      if (schCollapsed.has(id)) schCollapsed.delete(id); else schCollapsed.add(id);
+      renderSchedule();
+    };
+  });
+
+  // 技能下拉
+  if (d.skills) $('schSkill').innerHTML = d.skills.map((s) => '<option value="' + s.id + '">' + s.name + '</option>').join('');
+  // 选中课节的排课状态
+  const lesson = (d.lessons || {})[selHour];
+  const skillSel = d.skills && d.skills.find((s) => s.id === (lesson && lesson.skillId));
+  if (lesson && lesson.kind === 'fixed') {
+    $('schSlotTag').className = 'sch-tag tag-fixed';
+    $('schSlotTag').textContent = String(selHour).padStart(2, '0') + ':00 固定课：' + (skillSel ? skillSel.name : lesson.skillId);
+    if (skillSel) $('schSkill').value = skillSel.id;
+  } else if (lesson && lesson.kind === 'auto') {
+    $('schSlotTag').className = 'sch-tag tag-auto';
+    $('schSlotTag').textContent = String(selHour).padStart(2, '0') + ':00 自由选课';
+  } else {
+    $('schSlotTag').className = 'sch-tag tag-auto';
+    $('schSlotTag').textContent = String(selHour).padStart(2, '0') + ':00 未排课（默认自主）';
+  }
+
+  // 强制睡觉按钮（仅午休/放学后/就寝）
+  const fs = d.forcedSleep || {};
+  $('schSleepBtns').innerHTML = REST_SEGS.map((r) =>
+    '<button class="plain ' + (fs[r.id] ? 'btn-on' : '') + '" data-seg="' + r.id + '">' + r.name + (fs[r.id] ? ' · 睡觉中' : ' · 自由') + '</button>'
+  ).join('');
+  $('schSleepBtns').querySelectorAll('button[data-seg]').forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.seg;
+      await schFetch('setForcedSleep', { segmentId: id, value: !Boolean(fs[id]) });
+      renderSchedule();
+    };
+  });
+}
+
+$('schRefresh').addEventListener('click', renderSchedule);
+$('schToggle').addEventListener('click', async () => {
+  if (!schState) return;
+  await schFetch(schState.enabled ? 'disable' : 'enable');
+  renderSchedule();
+});
+$('schSetBedtime').addEventListener('click', async () => {
+  const r = await schFetch('setBedtime', { value: $('schBedtime').value });
+  if (!r.ok) { $('schNow').textContent = '设置失败：' + (r.error || ''); return; }
+  renderSchedule();
+});
+function setSelLesson(kind, skillId) {
+  if (selHour === null) return;
+  const payload = { hour: selHour, kind };
+  if (skillId !== undefined) payload.skillId = skillId;
+  schFetch('setLesson', payload).then((r) => {
+    if (!r.ok) $('schNow').textContent = '排课失败：' + (r.error || '');
+    renderSchedule();
+  });
+}
+$('schSetFixed').addEventListener('click', () => setSelLesson('fixed', $('schSkill').value));
+$('schSetAuto').addEventListener('click', () => setSelLesson('auto'));
+$('schClearLesson').addEventListener('click', () => setSelLesson('clear'));
+
+// === 人格档案 ===
+let psState = null;
+const psBase = () => 'http://127.0.0.1:' + ((cfg && cfg.http && cfg.http.port) || 7340) + '/persona';
+async function psFetch(action, extra) {
+  try {
+    const opt = action
+      ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ action }, extra || {})) }
+      : {};
+    const r = await fetch(psBase(), opt);
+    return await r.json();
+  } catch (e) { return { ok: false, error: String(e) }; }
+}
+function renderPersona(d) {
+  psState = d;
+  const p = d.profile;
+  $('psState').textContent = d.exists ? '已固化 · 运行期只读' : '未生成';
+  $('psEmpty').style.display = d.exists ? 'none' : 'block';
+  $('psBody').style.display = d.exists ? 'block' : 'none';
+  if (!d.exists || !p) return;
+  $('psName').value = p.identity.name || '';
+  const cls = { auto: 'trait-auto', host: 'trait-host', revise: 'trait-revise' };
+  const src = { auto: '自动', host: '宿主自选', revise: '历史修正' };
+  const labelOf = {}; (d.traits || []).forEach((t) => { labelOf[t.id] = t.label; });
+  const zh = (id) => labelOf[id] || id;
+  $('psTraits').innerHTML = '<div style="color:#566;margin-bottom:4px">特质槽 ' + p.traits.length + '/9</div>' +
+    p.traits.map((t) => '<span class="trait-chip ' + (cls[t.source] || '') + '">' + zh(t.id) + ' · ' + (src[t.source] || t.source) + '</span>').join('') +
+    '<div class="hint">风格：' + (p.style || '—') + '<br>基调：' + (p.tone || '—') + '</div>';
+  $('psMeta').textContent = '三重标签：' + p.origin.zodiac + '/' + p.origin.blood + '/' + p.origin.sign +
+    '　二级库 ' + (p.origin.poolSize || (p.origin.pool || []).length) + ' 项' +
+    '　创建于 ' + new Date(p.createdAt).toLocaleString();
+  const inUse = new Set(p.traits.map((t) => t.id));
+  $('psPool').innerHTML = (p.origin.pool || []).map((id) =>
+    '<span class="trait-chip' + (inUse.has(id) ? ' trait-auto' : '') + '">' + (inUse.has(id) ? '● ' : '') + zh(id) + '</span>'
+  ).join('') || '（空）';
+  $('psLedger').innerHTML = p.ledger.map((l) => '<div>' + new Date(l.ts).toLocaleString() + ' · ' + l.detail + '</div>').join('');
+  $('psReviseTrait').innerHTML = p.traits.map((t) => '<option value="' + t.id + '">' + zh(t.id) + '</option>').join('');
+}
+async function loadPersona() { renderPersona(await psFetch(null)); }
+$('psRefresh').addEventListener('click', loadPersona);
+$('psSearch').addEventListener('click', async () => {
+  const kw = $('psKeyword').value.trim();
+  const sel = { zodiac: $('psZodiac').value, blood: $('psBlood').value, sign: $('psSign').value };
+  const r = await psFetch('search', Object.assign({ keyword: kw }, sel));
+  const opts = (r.results || []).map((v) => '<option>' + v + '</option>').join('');
+  $('psHostTrait').innerHTML = '<option value="">（不选，只按名字抽 3 个）</option><option value="random">池内随机挑一个</option>' +
+    (opts || '<option value="" disabled>（二级库内无匹配）</option>');
+});
+$('psGenerate').addEventListener('click', async () => {
+  const name = $('psName0').value.trim();
+  if (!name) { $('psState').textContent = '请先填名字（它是抽取特质的种子）'; return; }
+  $('psState').textContent = '生成中…';
+  const r = await psFetch('generate', {
+    name,
+    zodiac: $('psZodiac').value, blood: $('psBlood').value, sign: $('psSign').value,
+    hostTrait: $('psHostTrait').value || '',
+  });
+  if (!r.ok) { $('psState').textContent = '生成失败：' + (r.error || ''); return; }
+  loadPersona();
+});
+$('psSetName').addEventListener('click', async () => {
+  const r = await psFetch('setName', { value: $('psName').value });
+  if (!r.ok) $('psState').textContent = '保存失败：' + (r.error || '');
+  loadPersona();
+});
+$('psRevise').addEventListener('click', async () => {
+  const id = $('psReviseTrait').value;
+  await psFetch('noteBlocked', { traitId: id });
+  const r = await psFetch('revise', { traitId: id });
+  if (!r.ok) $('psState').textContent = '销账失败：' + (r.error || '（未达阈值，需累计3次被拦）');
+  loadPersona();
+});
+
+// === 记忆库 ===
+const memBase = () => 'http://127.0.0.1:' + ((cfg && cfg.http && cfg.http.port) || 7340) + '/memory';
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const MEM_SRC = { host: '宿主说的', agent: '我自己', journal: '日记', dream: '梦', system: '系统' };
+const MEM_KIND = { fact: '事实', pact: '约定', episode: '经历', mood: '情绪', dream: '梦境', chat: '事实', action: '经历', note: '约定', journal: '日记' };
+let memTag = ''; // 当前标签筛选（第三层）
+
+async function memFetch(action, extra, qs) {
+  try {
+    const url = memBase() + (qs ? '?' + new URLSearchParams(qs).toString() : '');
+    const opt = action
+      ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ action }, extra || {})) }
+      : {};
+    const r = await fetch(url, opt);
+    return await r.json();
+  } catch (e) { return { ok: false, error: String(e) }; }
+}
+
+function renderMemStat(s) {
+  if (!s) return;
+  $('memStat').textContent = '活跃 ' + s.active + ' · 遗忘 ' + s.forgetting +
+    ' · 白/灰 ' + s.bias.white + '/' + s.bias.gray + ' · 已打包 ' + s.packedDays + ' 天';
+}
+
+function renderMemRows(rows) {
+  if (!rows.length) return '<div class="hint" style="padding:10px">（这一层还是空的）</div>';
+  return rows.map((r) => {
+    const badges = [];
+    badges.push(r.pin ? '<span class="mem-badge pin">永不遗忘</span>' : '<span class="mem-badge">权重 ' + Number(r.weight).toFixed(2) + '</span>');
+    badges.push('<span class="mem-badge' + (r.source === 'host' ? ' host' : r.source === 'dream' ? ' dream' : '') + '">' + (MEM_SRC[r.source] || r.source) + '</span>');
+    badges.push('<span class="mem-badge">' + (MEM_KIND[r.kind] || r.kind) + '</span>');
+    const lbls = (r.entities || []).map((x) => '<span class="lbl ent">' + esc(x) + '</span>').join('') + (r.topics || []).map((x) => '<span class="lbl top">' + esc(x) + '</span>').join('');
+    return '<div class="mem-row">' +
+      '<div class="mtext">' + badges.join('') + lbls + esc(r.text) + '</div>' +
+      '<div class="mmeta">' + new Date(r.at).toLocaleString() + (r.count > 1 ? '<br>重复 ×' + r.count : '') + '</div>' +
+      '<div class="mact">' +
+        '<button class="plain" data-mem-pin="' + esc(r.id) + '" data-pin="' + (r.pin ? '0' : '1') + '">' + (r.pin ? '解钉' : '置顶') + '</button>' +
+        '<button class="plain" data-mem-del="' + esc(r.id) + '">删</button>' +
+      '</div></div>';
+  }).join('');
+}
+
+function renderMemTags(t) {
+  const box = $('memTags');
+  if (!t) { box.innerHTML = ''; return; }
+  const chip = (x, cls) => '<span class="mem-tag ' + cls + (memTag === x.label ? ' on' : '') + '" data-tag="' + esc(x.label) + '">' + esc(x.label) + '<small>' + x.n + '</small></span>';
+  const parts = [];
+  if (memTag) parts.push('<span class="mem-tag on" data-tag="">× 取消筛选</span>');
+  (t.entities || []).slice(0, 12).forEach((x) => parts.push(chip(x, 'ent')));
+  (t.topics || []).slice(0, 12).forEach((x) => parts.push(chip(x, 'top')));
+  box.innerHTML = parts.join('') || '<span class="hint">（这一层还没有标签）</span>';
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest && e.target.closest('#memTags [data-tag]');
+  if (!el) return;
+  const v = el.getAttribute('data-tag');
+  memTag = v === memTag ? '' : v;
+  loadMemory();
+});
+
+async function loadMemory() {
+  const layer = $('memLayer').value;
+  if (layer === 'audit') {
+    const d = await memFetch(null);
+    if (!d.ok) { $('memList').innerHTML = '<div class="hint" style="padding:10px">' + esc(d.error || '读取失败') + '</div>'; return; }
+    renderMemStat(d.stats);
+    const rows = d.audits || [];
+    $('memList').innerHTML = rows.length
+      ? rows.map((a) => '<div class="mem-row"><div class="mtext">' + esc(a.text) + '</div><div class="mmeta">' +
+          new Date(a.at).toLocaleString() + '<br>由 ' + esc(a.by) + (a.reason ? ' · ' + esc(a.reason) : '') + '</div></div>').join('')
+      : '<div class="hint" style="padding:10px">还没有销账记录（任何删除都会留痕）</div>';
+    return;
+  }
+  const q = $('memQuery').value.trim();
+  const d = await memFetch(null, null, { layer, q, tag: memTag });
+  if (!d.ok) { $('memList').innerHTML = '<div class="hint" style="padding:10px">' + esc(d.error || '读取失败') + '</div>'; return; }
+  renderMemStat(d.stats);
+  renderMemTags(d.tags);
+  $('memList').innerHTML = renderMemRows(d.rows || []);
+}
+
+$('memRefresh').addEventListener('click', loadMemory);
+$('memLayer').addEventListener('change', loadMemory);
+$('memSearch').addEventListener('click', loadMemory);
+$('memQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadMemory(); });
+$('memRecall').addEventListener('click', async () => {
+  const text = $('memQuery').value.trim();
+  if (!text) { $('memRecallOut').textContent = '先在上面的输入框里写一句话'; return; }
+  const d = await memFetch('recall', { text, k: 6, markUse: false });
+  const rows = d.rows || [];
+  $('memRecallOut').innerHTML = rows.length
+    ? '召回 ' + rows.length + ' 条：' + rows.map((r) => '「' + esc(String(r.text).slice(0, 20)) + '」' + Number(r.score).toFixed(2)).join('　')
+    : '没命中：不在活跃层，或标签对不上（正常，说明它该被忘了）';
+});
+$('memList').addEventListener('click', async (e) => {
+  const pinBtn = e.target.closest('[data-mem-pin]');
+  if (pinBtn) {
+    await memFetch('pin', { id: pinBtn.dataset.memPin, value: pinBtn.dataset.pin === '1', boost: 2 });
+    return loadMemory();
+  }
+  const delBtn = e.target.closest('[data-mem-del]');
+  if (delBtn) {
+    if (!confirm('删除这条记忆？会留下销账记录，宿主可查。')) return;
+    await memFetch('remove', { id: delBtn.dataset.memDel, by: 'host', reason: '宿主在面板删除' });
+    return loadMemory();
+  }
+});
+$('memAdd').addEventListener('click', async () => {
+  const t = $('memNew').value.trim();
+  if (!t) return;
+  const d = await memFetch('add', { text: t, kind: 'note', source: 'host', initWeight: 1.8, halfLife: 720 });
+  $('memOut').textContent = d.ok ? '已记下：' + t : '失败：' + (d.error || '');
+  $('memNew').value = '';
+  loadMemory();
+});
+$('memPack').addEventListener('click', async () => {
+  const d = await memFetch('pack', {});
+  $('memOut').textContent = d.ok ? '日结完成：新增 ' + (d.result.added || 0) + ' 条，活跃 ' + d.result.active + ' / 遗忘 ' + d.result.forgetting : ('失败：' + (d.error || ''));
+  loadMemory();
+});
+$('memForget').addEventListener('click', async () => {
+  const d = await memFetch('forgetTick', { ratio: 0.15 });
+  $('memOut').textContent = d.ok ? '推移一轮：删除 ' + d.result.removed + ' 条，剩 ' + d.result.left + ' 条' : ('失败：' + (d.error || ''));
+  loadMemory();
+});
+$('memDream').addEventListener('click', async () => {
+  const d = await memFetch('dream', {});
+  $('memOut').textContent = d.recalled ? '梦见了：「' + d.recalled.text.slice(0, 30) + '」→ 已追回活跃层' : '这一觉没梦见什么（概率事件）';
+  loadMemory();
+});
+
+// === 程序与数据（安装级） ===
+async function loadEnv() {
+  const e = await petApi.envInfo();
+  if (!e || e.error) return;
+  $('envInstall').value = e.installRoot || '';
+  $('envData').value = e.dataDir || '';
+  $('envAutostart').checked = Boolean(e.autostart);
+  $('envRecordQ').checked = Boolean(e.recordQuestions);
+  if (!e.isPackaged) $('envOut').textContent = '当前为开发模式：开机自启会在打包后生效。';
+  return e;
+}
+$('envOpenInstall').addEventListener('click', () => petApi.openInstallDir());
+$('envOpenData').addEventListener('click', () => petApi.openDataDir());
+$('envChooseData').addEventListener('click', async () => {
+  $('envOut').textContent = '选择中…';
+  const r = await petApi.chooseDataDir();
+  if (r.canceled) { $('envOut').textContent = '已取消'; return; }
+  if (!r.ok) { $('envOut').textContent = '切换失败：' + (r.error || ''); return; }
+  $('envOut').textContent = '已切换到 ' + r.dataDir + (r.inherited ? '（继承旧数据 ' + r.inherited + ' 项）' : '（新地址为空）') + ' · 活跃记忆 ' + r.active + ' 条';
+  loadEnv();
+});
+$('envResetData').addEventListener('click', async () => {
+  const r = await petApi.resetDataDir();
+  $('envOut').textContent = r.ok ? '已恢复默认：' + r.dataDir : ('失败：' + (r.error || ''));
+  loadEnv();
+});
+$('envMove').addEventListener('click', async () => {
+  if (!confirm('将把整个程序（约 400MB）复制到新位置。\n复制完成后请关闭当前桌宠，从新位置的 桌宠.exe 启动；确认无误后再删除旧目录。\n继续？')) return;
+  $('envOut').textContent = '复制中，请稍候…';
+  const r = await petApi.chooseInstallDir();
+  if (!r.ok) { $('envOut').textContent = r.canceled ? '已取消' : ('失败：' + (r.error || '')); return; }
+  $('envOut').textContent = '已复制到 ' + r.target + '。请关闭当前桌宠，双击 ' + r.exe + ' 启动。';
+});
+$('envAutostart').addEventListener('change', async () => {
+  const r = await petApi.setAutostart($('envAutostart').checked);
+  $('envOut').textContent = r.ok
+    ? ('开机自启：' + (r.autostart ? '已开启' : '已关闭') + (r.packaged ? '' : '（开发模式不生效）'))
+    : '设置失败';
+});
+
+$('envRecordQ').addEventListener('change', async () => {
+  const r = await petApi.setRecordQuestions($('envRecordQ').checked);
+  $('envOut').textContent = r.ok
+    ? ('问句入账：' + (r.recordQuestions ? '已开启' : '已关闭'))
+    : '设置失败';
+});
+
+// === 内心状态（思维层 v0.4） ===
+const mindBase = () => 'http://127.0.0.1:' + ((cfg && cfg.http && cfg.http.port) || 7340) + '/mind';
+const SPEAK_TEXT = { 0: '不说', 1: '自言自语', 2: '对主人说' };
+const REASON_TEXT = { reply: '应答宿主', seek: '主动找你', self: '自说自话', gate: '未过闸', below: '未到阈值', dice: '掷骰未中', quiet: '静默时段', freq: '频次已满', repeat: '同类冷却' };
+
+async function mindFetch(action, extra) {
+  try {
+    const r = await fetch(mindBase(), action
+      ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ action }, extra || {})) }
+      : {});
+    return await r.json();
+  } catch (e) { return { ok: false, error: String(e) }; }
+}
+
+function barSet(id, v, hot) {
+  const box = $(id);
+  if (!box) return;
+  box.classList.toggle('hot', Boolean(hot));
+  const fill = box.querySelector('i');
+  if (fill) fill.style.width = Math.max(0, Math.min(100, (Number(v) || 0) * 100)) + '%';
+}
+
+function renderMind(d) {
+  const out = $('mindOut');
+  if (!d || !d.ok) {
+    if (out) out.textContent = (d && d.error) || '思维层未就绪';
+    return;
+  }
+  const p = d.params || {};
+  $('mindAt').textContent = new Date(d.now).toLocaleTimeString('zh-CN') + (d.inDeadzone ? ' · 死区中' : '');
+  $('mindBoredom').textContent = Number(d.boredom).toFixed(2);
+  $('mindT1').textContent = Number(p.t1).toFixed(2);
+  $('mindT2').textContent = Number(p.t2).toFixed(2);
+  barSet('mindBoredomBar', d.boredom, d.boredom > p.t2);
+  $('mindEnergy').textContent = Number(d.energy).toFixed(2);
+  $('mindFloor').textContent = Number(p.floor).toFixed(2);
+  $('mindPhase').textContent = d.energyPhase === 'sleep' ? '睡眠期' : '清醒期';
+  barSet('mindEnergyBar', d.energy, d.energy < 0.3);
+  $('mindMental').textContent = d.mental ? d.mental.label : '—';
+  $('mindValence').textContent = d.mental ? Number(d.mental.valence).toFixed(2) : '—';
+  $('mindSalience').textContent = d.salience ? Number(d.salience.value).toFixed(2) : '—';
+  $('mindGate').textContent = d.gateOpen ? '开' : '关';
+  $('mindIdle').textContent = Number(d.idleH).toFixed(1);
+  $('mindRate').textContent = Number(d.speakRatePerHour).toFixed(2);
+  $('mindC1').textContent = p.counts ? p.counts.talk : 0;
+  $('mindC2').textContent = p.counts ? p.counts.calm : 0;
+  $('mindC3').textContent = p.counts ? p.counts.lively : 0;
+  $('mindSeg').textContent = d.schedule && d.schedule.segment ? d.schedule.segment.name : '—';
+
+  const lr = d.lastResult;
+  if (lr && lr.verdict) {
+    const v = lr.verdict;
+    $('mindVerdict').innerHTML = '说：<b>' + (SPEAK_TEXT[v.speak] || v.speak) + '</b>' +
+      '　原因：<b>' + (REASON_TEXT[v.reason] || v.reason || '—') + '</b>' +
+      '　技能：<b>' + esc(v.skill || '—') + '</b>' +
+      (v.line ? '　「' + esc(v.line) + '」' : '') +
+      '<br><small>' + new Date(lr.at).toLocaleTimeString('zh-CN') +
+      '　模型调用 ' + (lr.calls || 0) + ' 次　显著性 ' + (lr.salience ? lr.salience.value : '—') +
+      (lr.manual ? '　（手动触发）' : '') + '</small>';
+  } else {
+    $('mindVerdict').textContent = '还没有决策记录（启动后 15 秒会跑第一轮）。';
+  }
+
+  const pending = d.pendingReplace || {};
+  const ids = Object.keys(pending);
+  if (!ids.length) {
+    $('mindPending').textContent = '（无待替换特质）';
+  } else {
+    const labelOfId = (id) => {
+      const t = d.persona && d.persona.traits ? d.persona.traits.find((x) => x.id === id) : null;
+      return t ? t.label : id;
+    };
+    $('mindPending').innerHTML = ids.map((id) => {
+      const r = pending[id];
+      const tag = r.status === 'manual' ? '<span class="mem-badge dream">待人工</span>' : '<span class="mem-badge">待替换</span>';
+      return tag + ' ' + esc(labelOfId(id)) + ' <small>（' + esc(r.reason || '') + '）</small>';
+    }).join('<br>');
+  }
+  const led = (d.ledger || []).slice(-3).map((l) => '· ' + esc(l.detail || l.type)).join('<br>');
+  $('mindLedger').innerHTML = led || '';
+
+  $('mindEnabled').checked = Boolean(d.cfg && d.cfg.enabled);
+  $('mindUseModel').checked = Boolean(d.cfg && d.cfg.useModel);
+  $('mindTheta').value = d.cfg ? d.cfg.thetaVal : 0.4;
+  $('mindQuiet').value = d.cfg ? d.cfg.quietFactor : 0.6;
+}
+
+async function loadMind() {
+  const d = await mindFetch(null);
+  renderMind(d);
+  return d;
+}
+
+$('mindRefresh').addEventListener('click', loadMind);
+$('mindThink').addEventListener('click', async () => {
+  $('mindOut').textContent = '正在决策…';
+  const r = await mindFetch('think', { force: true });
+  $('mindOut').textContent = r.ok
+    ? '本轮：' + (SPEAK_TEXT[r.verdict.speak] || '') + (r.verdict.line ? '「' + r.verdict.line + '」' : '') +
+      '（模型调用 ' + r.calls + ' 次）'
+    : (r.error || '失败');
+  loadMind();
+});
+$('mindReset').addEventListener('click', async () => {
+  await mindFetch('reset');
+  $('mindOut').textContent = '互动计时已重置：重新开始算空闲。';
+  loadMind();
+});
+$('mindRoll').addEventListener('click', async () => {
+  const r = await mindFetch('roll');
+  $('mindOut').textContent = r.ok
+    ? '日结：替换 ' + (r.revised || []).length + ' 项，待人工 ' + (r.manual || []).length + ' 项'
+    : (r.error || '失败');
+  loadMind();
+});
+$('mindSaveCfg').addEventListener('click', async () => {
+  const r = await mindFetch('config', {
+    enabled: $('mindEnabled').checked,
+    useModel: $('mindUseModel').checked,
+    thetaVal: Number($('mindTheta').value) || 0.4,
+    quietFactor: Number($('mindQuiet').value) || 0.6,
+  });
+  $('mindOut').textContent = r.ok ? '已保存，下一轮决策生效。' : (r.error || '保存失败');
+  loadMind();
+});
+setInterval(() => {
+  const sec = document.getElementById('mind');
+  if (sec && sec.classList.contains('active')) loadMind();
+}, 5000);
+
+(async function init() {
+  const data = await petApi.getConfig();
+  cfg = data.config;
+  const info = await petApi.getInfo(petId);
+  pet = info.config || cfg.pets.find((p) => p.id === petId) || cfg.pets[0];
+  fillSettings();
+  loadEnv();
+  renderTodos();
+  const kind = params.get('kind') || 'chat';
+  showTab(kind);
+  if (kind === 'schedule') renderSchedule();
+  if (kind === 'persona') loadPersona();
+  if (kind === 'memory') loadMemory();
+  if (kind === 'mind') loadMind();
+})();
