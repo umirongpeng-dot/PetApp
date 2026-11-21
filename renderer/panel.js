@@ -795,7 +795,6 @@ setInterval(() => {
   if (kind === 'model') {
     $('mBase').value = cfg.chat.baseURL || '';
     $('mModel').value = cfg.chat.model || '';
-    try { $('mPromptView').textContent = await petApi.chatPrompt(); } catch (e) { $('mPromptView').textContent = '（读取失败）' + e.message; }
   }
 })();
 

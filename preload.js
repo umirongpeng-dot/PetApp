@@ -36,7 +36,6 @@ contextBridge.exposeInMainWorld('petApi', {
   whisperInterval: () => ipcRenderer.invoke('whisper:interval'),
   // 模型调用 / 测试（已并入主面板）
   chatApi: (req) => ipcRenderer.invoke('opt:chat:api', req),
-  chatPrompt: () => ipcRenderer.invoke('opt:prompt'),
   saveChat: (cfg) => ipcRenderer.invoke('opt:chat:save', cfg),
   chatLocal: (req) => ipcRenderer.invoke('opt:chat:local', req),
   scanModels: () => ipcRenderer.invoke('opt:model:scan'),

@@ -1293,7 +1293,6 @@ function registerIpc() {
   });
   ipcMain.handle('opt:chat:local', async (_e, c) =>
     llmRequest((c && c.baseURL) || 'http://127.0.0.1:11434/v1', '', (c && c.model) || '', FOUR_NATURE_PROMPT));
-  ipcMain.handle('opt:prompt', () => FOUR_NATURE_PROMPT);
   ipcMain.handle('opt:model:scan', () => ({ ok: true, models: scanGguf() }));
   ipcMain.handle('opt:model:probe', async (_e, baseURL) => {
     const u = String(baseURL || '').replace(/\/+$/, '') + '/models';
