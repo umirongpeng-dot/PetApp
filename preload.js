@@ -33,4 +33,5 @@ contextBridge.exposeInMainWorld('petApi', {
   chooseInstallDir: () => ipcRenderer.invoke('app:chooseDir'),
   setAutostart: (value) => ipcRenderer.invoke('autostart:set', value),
   setRecordQuestions: (value) => ipcRenderer.invoke('memory:recordQuestions:set', value),
+  whisperInterval: () => ipcRenderer.invoke('whisper:interval'),
 });

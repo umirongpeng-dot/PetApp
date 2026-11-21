@@ -182,9 +182,13 @@ async function doWhisper(preset) {
   play(pick(ANIM.events.whisper), { kind: 'action' });
 }
 
-function resetWhisperTimer() {
+async function resetWhisperTimer() {
   clearInterval(whisperTimer);
-  const sec = Math.max(30, Number(config && config.whisperIntervalSec) || 300);
+  let sec = 300;
+  try {
+    const v = await petApi.whisperInterval();
+    if (Number.isFinite(v) && v > 0) sec = v;
+  } catch (e) { /* 思维层不可用时退回基准值 */ }
   whisperTimer = setInterval(doWhisper, sec * 1000);
 }
 

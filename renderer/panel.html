@@ -286,6 +286,7 @@
             <span>开口速率 <b id="mindRate">—</b> 次/h</span>
             <span>特质计数 话多<b id="mindC1">0</b>/话少<b id="mindC2">0</b>/活泼<b id="mindC3">0</b></span>
             <span>作息 <b id="mindSeg">—</b></span>
+            <span id="mindKvExtra" style="flex-basis:100%">—</span>
           </div>
         </div>
         <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
@@ -347,11 +348,8 @@
           </label>
           <div id="envOut" class="hint"></div>
         </div>
-        <label class="field"><span>宠物名字</span><input id="petName" type="text" /></label>
         <label class="field"><span>显示宽度（px，高度按 16:9）</span><input id="petSize" type="number" min="160" max="600" /></label>
         <label class="field"><span>固定在原地（不漫游）</span><input id="petFixed" type="checkbox" /></label>
-        <label class="field"><span>人设 / 说话风格</span><textarea id="persona"></textarea></label>
-        <label class="field"><span>碎碎念周期（秒）</span><input id="whisperSec" type="number" min="30" /></label>
         <label class="field"><span>模型 Base URL</span><input id="baseURL" type="text" /></label>
         <label class="field"><span>API Key</span><input id="apiKey" type="password" /></label>
         <label class="field"><span>模型名</span><input id="model" type="text" /></label>

@@ -162,6 +162,22 @@ function speakChance(rate, intervalSec) {
   return clamp((Number(rate) || 0) * (Number(intervalSec) || 0) / 3600, 0, 1);
 }
 
+/**
+ * 碎碎念周期（秒）：完全由性格加权决定，不再由宿主手填。
+ * 基准 300s；话多每个 -35%、话少每个 +45%、活泼每个 -15%；
+ * 安静系数（quietFactor，默认 0.6）越小开口越勤。钳到 [60, 1800]。
+ */
+function whisperIntervalSec(traitIds = [], quietFactor = GLOBAL_QUIET) {
+  const p = paramsFor(traitIds);
+  const { talk, calm, lively } = p.counts;
+  const q = clamp(Number(quietFactor) || GLOBAL_QUIET, 0.1, 4);
+  let sec = 300 * (1 - Math.min(0.7, talk * 0.35)) *
+    (1 + Math.min(2, calm * 0.45)) *
+    (1 - Math.min(0.45, lively * 0.15)) *
+    (GLOBAL_QUIET / q);
+  return Math.max(60, Math.min(1800, Math.round(sec)));
+}
+
 /** 一次性快照，供 UI / 黑板使用 */
 function snapshot(now, state = {}, cfg = {}) {
   const p = paramsFor(state.traitIds || []);
@@ -185,5 +201,5 @@ module.exports = {
   FLOOR_BASE, FLOOR_STEP, FLOOR_MIN, FLOOR_MAX,
   GLOBAL_QUIET, DEFAULT_WAKE, DEFAULT_BED,
   TALKATIVE_SET, CALM_SET, LIVELY_SET,
-  clamp, countIn, paramsFor, boredomAt, energyAt, speakRatePerHour, speakChance, snapshot,
+  clamp, countIn, paramsFor, boredomAt, energyAt, speakRatePerHour, speakChance, snapshot, whisperIntervalSec,
 };

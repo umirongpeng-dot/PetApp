@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>桌宠 · 选项</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font:13px/1.6 system-ui, sans-serif; color:#2b3a55; background:#f5f7fb; padding:12px; }
+  header { display:flex; gap:6px; align-items:center; margin-bottom:10px; }
+  header button { padding:5px 12px; border:1px solid #dde3ec; background:#fff; border-radius:6px; cursor:pointer; font-size:13px; }
+  header button.active { background:#3a5c8c; color:#fff; border-color:#3a5c8c; }
+  #close { margin-left:auto; }
+  section { display:none; }
+  section.active { display:block; }
+  .card { background:#fff; border:1px solid #dde3ec; border-radius:8px; padding:10px; margin-bottom:10px; }
+  .card h3 { margin:0 0 8px; font-size:14px; font-weight:500; }
+  .row { display:flex; gap:6px; align-items:center; margin:5px 0; flex-wrap:wrap; }
+  label.field { display:flex; flex-direction:column; gap:2px; font-size:12px; color:#667; flex:1; min-width:120px; }
+  input, select, textarea, button { font:13px system-ui, sans-serif; }
+  input[type=text], input[type=password], input[type=number], select, textarea { padding:5px 7px; border:1px solid #dde3ec; border-radius:5px; width:100%; background:#fff; }
+  textarea { resize:vertical; min-height:80px; }
+  button.primary { padding:5px 12px; border:1px solid #3a5c8c; background:#3a5c8c; color:#fff; border-radius:5px; cursor:pointer; }
+  button.plain { padding:5px 10px; border:1px solid #dde3ec; background:#fff; border-radius:5px; cursor:pointer; }
+  .hint { color:#8892a4; font-size:12px; }
+  .out { background:#f8fafc; border:1px solid #e6ebf3; border-radius:6px; padding:8px; min-height:40px; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-all; font:12px/1.5 Consolas, monospace; }
+  .model-item { display:flex; gap:6px; align-items:center; padding:6px; border-bottom:1px solid #eef1f6; }
+  .model-item:last-child { border-bottom:none; }
+  .model-item .nm { flex:1; word-break:break-all; }
+  .badge { display:inline-block; padding:1px 6px; border-radius:9px; font-size:11px; background:#eef2f8; color:#557; }
+  .badge.ok { background:#e8f4ec; color:#2f6b45; }
+  .badge.bad { background:#fdeeee; color:#a32d2d; }
+</style>
+</head>
+<body>
+<header>
+  <button data-tab="model" class="active">模型调用</button>
+  <button data-tab="test">测试</button>
+  <button id="close">关闭</button>
+</header>
+
+<section id="model" class="active">
+  <div class="card">
+    <h3>方式一 · API 密钥调用</h3>
+    <div class="row">
+      <label class="field">Base URL<input id="mBase" type="text" placeholder="https://api.deepseek.com/v1" /></label>
+      <label class="field">模型名<input id="mModel" type="text" placeholder="deepseek-chat" /></label>
+    </div>
+    <div class="row"><label class="field">API Key<input id="mKey" type="password" placeholder="留空则用已保存配置" /></label></div>
+    <div class="row"><label class="field">提示词<textarea id="mPrompt" placeholder="输入想让模型做的事…"></textarea></label></div>
+    <div class="row"><button id="mCall" class="primary">调用</button><button id="mSave" class="plain">存为默认</button><span id="mOut" class="hint"></span></div>
+  </div>
+  <div class="card">
+    <h3>方式二 · 本地模型搜索器</h3>
+    <div class="hint" style="margin-bottom:6px">扫描常见目录的 gguf 模型，并探测本机已启动的 llama.cpp 服务（11434）。选中后可直接调用。</div>
+    <div class="row"><button id="mScan" class="primary">扫描本地模型</button><button id="mProbe" class="plain">探测服务</button><span id="mScanOut" class="hint"></span></div>
+    <div id="mModels"></div>
+    <div class="row"><label class="field">服务地址<input id="mLocalUrl" type="text" value="http://127.0.0.1:11434/v1" /></label><label class="field">模型名（可选）<input id="mLocalModel" type="text" placeholder="自动取服务列表首个" /></label></div>
+    <div class="row"><label class="field">提示词<textarea id="mLocalPrompt" placeholder="输入想让本地模型做的事…"></textarea></label></div>
+    <div class="row"><button id="mLocalCall" class="primary">直接调用</button><span id="mLocalOut" class="hint"></span></div>
+  </div>
+  <div class="card">
+    <h3>模型输出</h3>
+    <div id="mResult" class="out">调用结果显示在这里。</div>
+  </div>
+</section>
+
+<section id="test">
+  <div class="card">
+    <h3>单元测试（brain/ 目录，纯 Node）</h3>
+    <div id="testList"></div>
+    <div class="row"><button id="tRunAll" class="primary">全部跑一遍</button><span id="tOut" class="hint"></span></div>
+  </div>
+  <div class="card">
+    <h3>输出</h3>
+    <div id="tResult" class="out">选择一项测试后结果显示在这里。</div>
+  </div>
+</section>
+
+<script src="options.js"></script>
+</body>
+</html>

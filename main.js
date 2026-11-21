@@ -367,6 +367,58 @@ function openPanel(kind, petId) {
   panelWin.focus();
 }
 
+// === 选项窗口（模型调用 / 测试）===
+let optionsWin = null;
+function openOptions() {
+  if (optionsWin && !optionsWin.isDestroyed()) { optionsWin.show(); optionsWin.focus(); return; }
+  optionsWin = new BrowserWindow({
+    width: 620, height: 660, frame: true, title: '桌宠 · 选项',
+    webPreferences: {
+      preload: path.join(ROOT, 'options-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  optionsWin.on('closed', () => { optionsWin = null; });
+  optionsWin.loadFile(path.join(ROOT, 'renderer', 'options.html'));
+  optionsWin.show();
+  optionsWin.focus();
+}
+
+async function llmRequest(baseURL, apiKey, model, prompt) {
+  const url = String(baseURL || '').replace(/\/+$/, '') + '/chat/completions';
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, apiKey ? { authorization: 'Bearer ' + apiKey } : {}),
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: String(prompt || '') }], temperature: 0.7 }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const j = await res.json();
+    const text = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    return { ok: true, text: typeof text === 'string' ? text.trim() : JSON.stringify(j).slice(0, 500) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+
+function scanGguf() {
+  const roots = [
+    path.join(process.env.USERPROFILE || process.env.HOME || '', 'local-llm', 'models'),
+    path.join(INSTALL_ROOT, 'models'),
+  ];
+  const found = [];
+  const walk = (dir) => {
+    try {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory() && found.length < 100) walk(p);
+        else if (e.isFile() && /\.gguf$/i.test(e.name)) found.push({ file: p, size: fs.statSync(p).size });
+      }
+    } catch {}
+  };
+  for (const r of roots) if (r && fs.existsSync(r)) walk(r);
+  return found;
+}
+
 async function llmChat(messages) {
   const cfg = config.chat;
   if (!cfg.apiKey) return null;
@@ -1172,6 +1224,13 @@ function registerIpc() {
     recordQuestions: Boolean(config.memory && config.memory.recordQuestions),
   }));
 
+  ipcMain.handle('whisper:interval', () => {
+    const traits = (persona.profile && Array.isArray(persona.profile.traits) ? persona.profile.traits : [])
+      .map((t) => t.id).filter(Boolean);
+    const quietFactor = config.mind && config.mind.quietFactor;
+    return insula.whisperIntervalSec(traits, quietFactor);
+  });
+
   ipcMain.handle('memory:recordQuestions:set', (_e, v) => {
     config.memory = { ...(config.memory || {}), recordQuestions: Boolean(v) };
     try { fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), 'utf8'); } catch {}
@@ -1214,6 +1273,56 @@ function registerIpc() {
     saveConfig();
     applyAutostart();
     return { ok: true, autostart: config.autostart, packaged: app.isPackaged };
+  });
+
+  ipcMain.handle('opt:chat:get', () => ({
+    baseURL: config.chat && config.chat.baseURL,
+    model: config.chat && config.chat.model,
+  }));
+  ipcMain.handle('opt:chat:save', (_e, c) => {
+    config.chat = Object.assign({}, config.chat, {
+      baseURL: String((c && c.baseURL) || '').trim(),
+      apiKey: String((c && c.apiKey) || '').trim(),
+      model: String((c && c.model) || '').trim(),
+    });
+    saveConfig();
+    return { ok: true };
+  });
+  ipcMain.handle('opt:chat:api', async (_e, c) => {
+    const cfg = config.chat || {};
+    return llmRequest(
+      (c && c.baseURL) || cfg.baseURL,
+      (c && c.apiKey) || cfg.apiKey,
+      (c && c.model) || cfg.model,
+      c && c.prompt
+    );
+  });
+  ipcMain.handle('opt:chat:local', async (_e, c) =>
+    llmRequest((c && c.baseURL) || 'http://127.0.0.1:11434/v1', '', (c && c.model) || '', c && c.prompt));
+  ipcMain.handle('opt:model:scan', () => ({ ok: true, models: scanGguf() }));
+  ipcMain.handle('opt:model:probe', async (_e, baseURL) => {
+    const u = String(baseURL || '').replace(/\/+$/, '') + '/models';
+    try {
+      const res = await fetch(u, { signal: AbortSignal.timeout(3000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      return { ok: true, models: (j.data || []).map((m) => m.id) };
+    } catch (e) { return { ok: false, error: e.message }; }
+  });
+  ipcMain.handle('opt:test:run', async (_e, id) => {
+    if (!/^(test-(memory|taxonomy|schedule|persona|mind)|verify-traits)$/.test(String(id || ''))) {
+      return { ok: false, error: '非法测试项' };
+    }
+    try {
+      const { execFile } = require('node:child_process');
+      const file = path.join(ROOT, 'brain', id + '.js');
+      const out = await new Promise((resolve) => {
+        execFile(process.execPath, [file], { cwd: ROOT, timeout: 60000, encoding: 'utf8',
+          env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' }) },
+          (err, stdout, stderr) => resolve({ text: (stdout || '') + (stderr || ''), code: err ? err.code : 0, err: err && err.message }));
+      });
+      return { ok: out.code === 0, output: out.text, error: out.code === 0 ? '' : (out.err || '退出码 ' + out.code) };
+    } catch (e) { return { ok: false, error: e.message }; }
   });
 
   ipcMain.handle('config:get', () => ({
@@ -1423,6 +1532,7 @@ function registerIpc() {
         },
       },
       { label: '设置', click: () => openPanel('settings', s.id) },
+      { label: '选项（模型 / 测试）', click: () => openOptions() },
       { label: '隐藏宠物', click: () => s.win.hide() },
       { type: 'separator' },
       { label: '退出', click: () => app.quit() },
@@ -1488,6 +1598,7 @@ function createTray() {
             openPanel('settings', first ? first.id : '');
           },
         },
+        { label: '选项（模型 / 测试）', click: () => openOptions() },
         { label: '退出', click: () => app.quit() },
       ]),
     );

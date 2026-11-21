@@ -116,11 +116,8 @@ setInterval(() => {
 }, 30000);
 
 function fillSettings() {
-  $('petName').value = pet.name || '';
   $('petSize').value = pet.size || 320;
   $('petFixed').checked = Boolean(pet.fixed);
-  $('persona').value = pet.persona || '';
-  $('whisperSec').value = cfg.whisperIntervalSec || 300;
   $('baseURL').value = cfg.chat.baseURL || '';
   $('apiKey').value = cfg.chat.apiKey || '';
   $('model').value = cfg.chat.model || '';
@@ -131,11 +128,8 @@ function fillSettings() {
 $('save').addEventListener('click', async () => {
   const next = JSON.parse(JSON.stringify(cfg));
   const target = next.pets.find((p) => p.id === petId) || next.pets[0];
-  target.name = $('petName').value.trim() || target.name;
   target.size = Math.max(160, Math.min(600, Number($('petSize').value) || 320));
   target.fixed = $('petFixed').checked;
-  target.persona = $('persona').value;
-  next.whisperIntervalSec = Math.max(30, Number($('whisperSec').value) || 300);
   next.chat.baseURL = $('baseURL').value.trim();
   next.chat.apiKey = $('apiKey').value.trim();
   next.chat.model = $('model').value.trim();
@@ -690,6 +684,10 @@ async function loadMind() {
   const d = await mindFetch(null);
   renderMind(d);
   await loadBias();
+  let sec = null;
+  try { sec = await petApi.whisperInterval(); } catch (e) {}
+  const kv = $('mindKvExtra');
+  if (kv) kv.textContent = sec ? '碎碎念周期（性格加权）：约 ' + sec + ' 秒' : '';
   return d;
 }
 
