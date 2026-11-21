@@ -367,24 +367,6 @@ function openPanel(kind, petId) {
   panelWin.focus();
 }
 
-// === 选项窗口（模型调用 / 测试）===
-let optionsWin = null;
-function openOptions() {
-  if (optionsWin && !optionsWin.isDestroyed()) { optionsWin.show(); optionsWin.focus(); return; }
-  optionsWin = new BrowserWindow({
-    width: 620, height: 660, frame: true, title: '桌宠 · 选项',
-    webPreferences: {
-      preload: path.join(ROOT, 'options-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-  optionsWin.on('closed', () => { optionsWin = null; });
-  optionsWin.loadFile(path.join(ROOT, 'renderer', 'options.html'));
-  optionsWin.show();
-  optionsWin.focus();
-}
-
 async function llmRequest(baseURL, apiKey, model, prompt) {
   const url = String(baseURL || '').replace(/\/+$/, '') + '/chat/completions';
   try {
@@ -1532,7 +1514,7 @@ function registerIpc() {
         },
       },
       { label: '设置', click: () => openPanel('settings', s.id) },
-      { label: '选项（模型 / 测试）', click: () => openOptions() },
+      { label: '模型 / 测试', click: () => openPanel('model', s.id) },
       { label: '隐藏宠物', click: () => s.win.hide() },
       { type: 'separator' },
       { label: '退出', click: () => app.quit() },
@@ -1598,7 +1580,13 @@ function createTray() {
             openPanel('settings', first ? first.id : '');
           },
         },
-        { label: '选项（模型 / 测试）', click: () => openOptions() },
+        {
+          label: '模型 / 测试',
+          click: () => {
+            const first = states.values().next().value;
+            openPanel('model', first ? first.id : '');
+          },
+        },
         { label: '退出', click: () => app.quit() },
       ]),
     );

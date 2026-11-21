@@ -34,4 +34,11 @@ contextBridge.exposeInMainWorld('petApi', {
   setAutostart: (value) => ipcRenderer.invoke('autostart:set', value),
   setRecordQuestions: (value) => ipcRenderer.invoke('memory:recordQuestions:set', value),
   whisperInterval: () => ipcRenderer.invoke('whisper:interval'),
+  // 模型调用 / 测试（已并入主面板）
+  chatApi: (req) => ipcRenderer.invoke('opt:chat:api', req),
+  saveChat: (cfg) => ipcRenderer.invoke('opt:chat:save', cfg),
+  chatLocal: (req) => ipcRenderer.invoke('opt:chat:local', req),
+  scanModels: () => ipcRenderer.invoke('opt:model:scan'),
+  probeLocal: (baseURL) => ipcRenderer.invoke('opt:model:probe', baseURL),
+  runTest: (id) => ipcRenderer.invoke('opt:test:run', id),
 });

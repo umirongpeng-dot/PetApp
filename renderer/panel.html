@@ -5,8 +5,8 @@
     <title>桌宠面板</title>
     <style>
       body { margin: 0; font: 13px/1.5 'Microsoft YaHei', sans-serif; color: #223; background: #f7f9fc; }
-      header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #dde3ec; }
-      header button { padding: 5px 12px; border: 1px solid #c8d3e4; background: #fff; border-radius: 6px; cursor: pointer; }
+      header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #dde3ec; }
+      header button { padding: 5px 9px; font-size: 12px; border: 1px solid #c8d3e4; background: #fff; border-radius: 6px; cursor: pointer; }
       header button.active { background: #3b7ddd; color: #fff; border-color: #3b7ddd; }
       main { padding: 12px; height: calc(100vh - 54px); box-sizing: border-box; overflow: auto; }
       section { display: none; }
@@ -87,6 +87,14 @@
       .mem-tag.top { background: #eef3fb; color: #3a5c8c; border-color: #dbe4f2; }
       .mem-tag.on { outline: 2px solid #3a5c8c; font-weight: 600; }
       .mem-tag small { opacity: .6; margin-left: 3px; }
+      .opt-card { background:#fff; border:1px solid #dde3ec; border-radius:8px; padding:10px; margin-bottom:10px; }
+      .opt-card h3 { margin:0 0 8px; font-size:14px; font-weight:500; }
+      .opt-field { display:flex; flex-direction:column; gap:2px; font-size:12px; color:#667; flex:1; min-width:110px; }
+      .opt-out { background:#f8fafc; border:1px solid #e6ebf3; border-radius:6px; padding:8px; min-height:40px; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-all; font:12px/1.5 Consolas, monospace; }
+      .opt-item { display:flex; gap:6px; align-items:center; padding:6px; border-bottom:1px solid #eef1f6; }
+      .opt-item:last-child { border-bottom:none; }
+      .opt-item .nm { flex:1; word-break:break-all; }
+      .opt-badge { display:inline-block; padding:1px 6px; border-radius:9px; font-size:11px; background:#eef2f8; color:#557; }
       .lbl { display: inline-block; padding: 0 5px; margin-right: 4px; border-radius: 8px; font-size: 11px; }
       .lbl.ent { background: #e8f4ec; color: #2f6b45; }
       .lbl.top { background: #eef3fb; color: #3a5c8c; }
@@ -112,6 +120,8 @@
       <button data-tab="memory">记忆</button>
       <button data-tab="mind">内心</button>
       <button data-tab="settings">设置</button>
+      <button data-tab="model">模型</button>
+      <button data-tab="test">测试</button>
       <button id="close" style="margin-left:auto">关闭</button>
     </header>
     <main>
@@ -361,6 +371,36 @@
           <button id="removePet" class="plain">删除当前宠物</button>
         </div>
         <div id="status" class="hint"></div>
+      </section>
+      <section id="model">
+        <div class="opt-card">
+          <h3>方式一 · API 密钥调用</h3>
+          <div class="row">
+            <label class="opt-field">Base URL<input id="mBase" type="text" placeholder="https://api.deepseek.com/v1" /></label>
+            <label class="opt-field">模型名<input id="mModel" type="text" placeholder="deepseek-chat" /></label>
+          </div>
+          <div class="row"><label class="opt-field">API Key<input id="mKey" type="password" placeholder="留空则用已保存配置" /></label></div>
+          <div class="row"><label class="opt-field">提示词<textarea id="mPrompt" placeholder="输入想让模型做的事…"></textarea></label></div>
+          <div class="row"><button id="mCall" class="primary">调用</button><button id="mSave" class="plain">存为默认</button><span id="mOut" class="hint"></span></div>
+        </div>
+        <div class="opt-card">
+          <h3>方式二 · 本地模型搜索器</h3>
+          <div class="hint" style="margin-bottom:6px">扫描常见目录的 gguf 模型，并探测本机已启动的 llama.cpp 服务（11434）。选中后可直接调用。</div>
+          <div class="row"><button id="mScan" class="primary">扫描本地模型</button><button id="mProbe" class="plain">探测服务</button><span id="mScanOut" class="hint"></span></div>
+          <div id="mModels"></div>
+          <div class="row"><label class="opt-field">服务地址<input id="mLocalUrl" type="text" value="http://127.0.0.1:11434/v1" /></label><label class="opt-field">模型名（可选）<input id="mLocalModel" type="text" placeholder="自动取服务列表首个" /></label></div>
+          <div class="row"><label class="opt-field">提示词<textarea id="mLocalPrompt" placeholder="输入想让本地模型做的事…"></textarea></label></div>
+          <div class="row"><button id="mLocalCall" class="primary">直接调用</button><span id="mLocalOut" class="hint"></span></div>
+        </div>
+        <div class="opt-card"><h3>模型输出</h3><div id="mResult" class="opt-out">调用结果显示在这里。</div></div>
+      </section>
+      <section id="test">
+        <div class="opt-card">
+          <h3>单元测试（brain/ 目录，纯 Node）</h3>
+          <div id="testList"></div>
+          <div class="row"><button id="tRunAll" class="primary">全部跑一遍</button><span id="tOut" class="hint"></span></div>
+        </div>
+        <div class="opt-card"><h3>输出</h3><div id="tResult" class="opt-out">选择一项测试后结果显示在这里。</div></div>
       </section>
     </main>
     <script src="panel.js"></script>
