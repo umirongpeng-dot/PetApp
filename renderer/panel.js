@@ -407,6 +407,19 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 const MEM_SRC = { host: '宿主说的', agent: '我自己', journal: '日记', dream: '梦', system: '系统' };
 const MEM_KIND = { fact: '事实', pact: '约定', episode: '经历', mood: '情绪', dream: '梦境', chat: '事实', action: '经历', note: '约定', journal: '日记' };
 let memTag = ''; // 当前标签筛选（第三层）
+const MEM_PAGE_SIZE = 15;
+let memPage = 1;
+let memRowsCache = [];
+
+function paintMemPage() {
+  const total = memRowsCache.length;
+  const pages = Math.max(1, Math.ceil(total / MEM_PAGE_SIZE));
+  memPage = Math.min(Math.max(1, memPage), pages);
+  const start = (memPage - 1) * MEM_PAGE_SIZE;
+  const slice = memRowsCache.slice(start, start + MEM_PAGE_SIZE);
+  $('memList').innerHTML = slice.length && typeof slice[0] === 'string' ? slice.join('') : renderMemRows(slice);
+  $('memPage').textContent = total ? ('第 ' + memPage + ' / ' + pages + ' 页 · 共 ' + total + ' 条') : '—';
+}
 
 async function memFetch(action, extra, qs) {
   try {
@@ -469,10 +482,11 @@ async function loadMemory() {
     if (!d.ok) { $('memList').innerHTML = '<div class="hint" style="padding:10px">' + esc(d.error || '读取失败') + '</div>'; return; }
     renderMemStat(d.stats);
     const rows = d.audits || [];
-    $('memList').innerHTML = rows.length
-      ? rows.map((a) => '<div class="mem-row"><div class="mtext">' + esc(a.text) + '</div><div class="mmeta">' +
-          new Date(a.at).toLocaleString() + '<br>由 ' + esc(a.by) + (a.reason ? ' · ' + esc(a.reason) : '') + '</div></div>').join('')
-      : '<div class="hint" style="padding:10px">还没有销账记录（任何删除都会留痕）</div>';
+    memRowsCache = rows.map((a) => '<div class="mem-row"><div class="mtext">' + esc(a.text) + '</div><div class="mmeta">' +
+      new Date(a.at).toLocaleString() + '<br>由 ' + esc(a.by) + (a.reason ? ' · ' + esc(a.reason) : '') + '</div></div>');
+    memPage = 1;
+    paintMemPage();
+    if (!rows.length) $('memList').innerHTML = '<div class="hint" style="padding:10px">还没有销账记录（任何删除都会留痕）</div>';
     return;
   }
   const q = $('memQuery').value.trim();
@@ -480,8 +494,13 @@ async function loadMemory() {
   if (!d.ok) { $('memList').innerHTML = '<div class="hint" style="padding:10px">' + esc(d.error || '读取失败') + '</div>'; return; }
   renderMemStat(d.stats);
   renderMemTags(d.tags);
-  $('memList').innerHTML = renderMemRows(d.rows || []);
+  memRowsCache = d.rows || [];
+  memPage = 1;
+  paintMemPage();
 }
+
+$('memPrev').addEventListener('click', () => { memPage--; paintMemPage(); });
+$('memNext').addEventListener('click', () => { memPage++; paintMemPage(); });
 
 $('memRefresh').addEventListener('click', loadMemory);
 $('memLayer').addEventListener('change', loadMemory);
@@ -670,8 +689,59 @@ function renderMind(d) {
 async function loadMind() {
   const d = await mindFetch(null);
   renderMind(d);
+  await loadBias();
   return d;
 }
+
+// === 白 / 灰名单（走 /memory 的 bias 通道，不碰 gate.js 技能名单）===
+let biasData = { white: [], gray: [] };
+function renderBias() {
+  const rows = [];
+  const now = Date.now();
+  for (const [kind, label] of [['white', '白'], ['gray', '灰']]) {
+    for (const b of (biasData[kind] || [])) {
+      const left = b.ttl ? Math.round((b.at + b.ttl * 3600000 - now) / 3600000 * 10) / 10 : null;
+      const ttlText = b.ttl ? (left > 0 ? '剩 ' + left + ' h' : '已到期（失效）') : '永久';
+      rows.push('<div class="row" style="margin:3px 0"><span class="mem-badge' + (kind === 'white' ? ' host' : ' dream') + '">' + label + '</span>' +
+        '<span style="flex:1">' + esc(b.tag) + '</span><small>' + ttlText + ' · ' + esc(b.by) + '</small>' +
+        '<button class="plain" data-bias-del="' + esc(kind) + '" data-tag="' + esc(b.tag) + '">销账</button></div>');
+    }
+  }
+  $('biasList').innerHTML = rows.join('') || '（无名单项）';
+}
+async function loadBias() {
+  const d = await memFetch(null);
+  if (d && d.ok && d.bias) { biasData = d.bias; renderBias(); }
+}
+async function saveBias(white, gray) {
+  const d = await memFetch('bias', { white, gray });
+  if (!d.ok) { $('biasOut').textContent = '保存失败：' + (d.error || ''); return false; }
+  biasData = d.bias;
+  renderBias();
+  return true;
+}
+$('biasAdd').addEventListener('click', async () => {
+  const tag = $('biasTag').value.trim();
+  if (!tag) { $('biasOut').textContent = '先填关键词'; return; }
+  const kind = $('biasKind').value;
+  const ttl = Number($('biasTtl').value) || null;
+  const next = { white: biasData.white.slice(), gray: biasData.gray.slice() };
+  next[kind] = next[kind].filter((b) => b.tag !== tag).concat([{ tag, by: 'host', at: Date.now(), ttl }]);
+  if (await saveBias(next.white, next.gray)) {
+    $('biasTag').value = ''; $('biasTtl').value = '';
+    $('biasOut').textContent = '已加入' + (kind === 'white' ? '白' : '灰') + '名单。';
+  }
+});
+$('biasList').addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('[data-bias-del]');
+  if (!btn) return;
+  const kind = btn.dataset.biasDel;
+  const tag = btn.dataset.tag;
+  if (!confirm('销账「' + tag + '」？会写审计，宿主可查。')) return;
+  const next = { white: biasData.white.slice(), gray: biasData.gray.slice() };
+  next[kind] = next[kind].filter((b) => b.tag !== tag);
+  if (await saveBias(next.white, next.gray)) $('biasOut').textContent = '已销账「' + tag + '」。';
+});
 
 $('mindRefresh').addEventListener('click', loadMind);
 $('mindThink').addEventListener('click', async () => {

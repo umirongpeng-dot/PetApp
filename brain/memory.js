@@ -294,11 +294,28 @@ class Memory {
   // === 白 / 灰标签（双向偏好通道，只在召回加权，不进公式）===
   setBias({ white, gray } = {}) {
     const now = this.now();
-    if (Array.isArray(white)) this.state.bias.white = white.map((x) => ({ tag: String(x.tag || x), by: x.by || 'host', at: x.at || now, ttl: x.ttl || null }));
-    if (Array.isArray(gray)) this.state.bias.gray = gray.map((x) => ({ tag: String(x.tag || x), by: x.by || 'host', at: x.at || now, ttl: x.ttl || null }));
+    const norm = (list) => (list || []).map((x) => ({
+      tag: String(x.tag || x), by: x.by || 'host',
+      at: Number(x.at) || now, ttl: x.ttl == null || x.ttl === '' ? null : Number(x.ttl),
+    }));
+    const before = { white: this.state.bias.white.slice(), gray: this.state.bias.gray.slice() };
+    if (Array.isArray(white)) this.state.bias.white = norm(white);
+    if (Array.isArray(gray)) this.state.bias.gray = norm(gray);
+    // 销账必须留痕（8.4-②）：全量替换时，列出被移除的 tag
+    for (const [kind, label] of [['white', '白名单'], ['gray', '灰名单']]) {
+      const oldTags = new Set(before[kind].map((x) => x.tag));
+      const newTags = new Set(this.state.bias[kind].map((x) => x.tag));
+      for (const tag of oldTags) if (!newTags.has(tag)) {
+        this.state.audit.push({ at: now, type: 'bias-remove', id: tag, text: tag, by: 'host', reason: label + '销账' });
+      }
+    }
+    if (this.state.audit.length > 500) this.state.audit = this.state.audit.slice(-500);
     this.save();
     return this.state.bias;
   }
+
+  /** 名单明细（供面板展示 tag / 剩余 TTL） */
+  biasList() { return JSON.parse(JSON.stringify(this.state.bias)); }
 
   biasOf(entry, now = this.now()) {
     const tags = Array.isArray(entry.tags) ? entry.tags : [];

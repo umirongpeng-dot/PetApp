@@ -27,14 +27,18 @@ function startRoam(_m) {
   petApi.roam(facing, duration);
 }
 
-function say(text, ms = 6000) {
+function say(text, ms) {
+  // 动态在场：按字数给阅读时间，长句自动延长；显式传值（睡/醒/工作）仍尊重调用方
+  const len = Array.from(String(text || '')).length;
+  const dynamic = Math.min(16000, 2600 + len * 170);
+  const dur = Number.isFinite(ms) ? ms : dynamic;
   bubbleEl.textContent = text;
   bubbleEl.style.opacity = '1';
   clearTimeout(bubbleTimer);
   bubbleTimer = setTimeout(() => {
     bubbleEl.style.opacity = '0';
     petApi.reportState({ bubble: '' });
-  }, ms);
+  }, dur);
   petApi.reportState({ bubble: text });
 }
 
@@ -198,7 +202,7 @@ function handleCommand(cmd) {
     play(name, { kind: m ? 'move' : 'action' });
     if (m) startRoam(m);
   }
-  else if (cmd.type === 'bubble') say(String(cmd.text || ''), 6000);
+  else if (cmd.type === 'bubble') say(String(cmd.text || ''));
   else if (cmd.type === 'whisper') doWhisper(cmd.text);
   else if (cmd.type === 'sleep') setSleep(true);
   else if (cmd.type === 'wake') setSleep(false);

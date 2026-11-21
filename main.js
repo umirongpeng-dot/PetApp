@@ -923,6 +923,7 @@ function startHttpServer(port, attempt = 0) {
         rows: memory.list({ layer, q, tag, kind, limit: 200 }),
         tags: memory.tags({ layer }),
         audits: memory.audits(30),
+        bias: memory.biasList(),
       });
     }
     if (url.pathname === '/memory' && req.method === 'POST') {

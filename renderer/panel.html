@@ -231,6 +231,11 @@
         <div id="memTags" class="mem-tags"></div>
         <div id="memRecallOut" class="hint" style="margin-bottom:8px"></div>
         <div id="memList" class="mem-list"></div>
+        <div class="row" style="margin-top:6px;align-items:center">
+          <button id="memPrev" class="plain">上一页</button>
+          <span id="memPage" class="hint" style="flex:1;text-align:center">—</span>
+          <button id="memNext" class="plain">下一页</button>
+        </div>
         <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div style="font-weight:500;margin-bottom:6px">宿主手动记一条</div>
           <div class="row"><input id="memNew" type="text" placeholder="如：我对花生过敏" style="flex:1" /><button id="memAdd" class="primary">记下</button></div>
@@ -305,6 +310,18 @@
             <button id="mindSaveCfg" class="plain">保存</button>
           </div>
           <div id="mindOut" class="hint" style="margin-top:6px"></div>
+        </div>
+        <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">白 / 灰名单（召回偏好 · TTL 自动失效）</div>
+          <div class="hint" style="margin-bottom:6px">白名单命中后召回加权、闸门优先过；灰名单压低召回。TTL 留空为永久，单位小时。销账会写审计。</div>
+          <div class="row" style="margin-bottom:6px">
+            <select id="biasKind" style="width:88px;flex:none"><option value="white">白名单</option><option value="gray">灰名单</option></select>
+            <input id="biasTag" type="text" placeholder="关键词或标签，如：花生" style="flex:1" />
+            <input id="biasTtl" type="number" min="1" placeholder="TTL(小时)" style="width:96px;flex:none" />
+            <button id="biasAdd" class="primary">添加</button>
+          </div>
+          <div id="biasList" class="hint" style="max-height:140px;overflow:auto">（无名单项）</div>
+          <div id="biasOut" class="hint" style="margin-top:6px"></div>
         </div>
         <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div style="font-weight:500;margin-bottom:6px">人格演化（黑名单 → 待替换）</div>
