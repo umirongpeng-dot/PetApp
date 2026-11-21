@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert');
-const { Persona, TRAITS, labelOf, hashSeed, pickBySeed } = require('./persona');
+const { Persona, TRAITS, labelOf, hashSeed, mulberry32, pickBySeed, nameWeight, weightedPick } = require('./persona');
 const { poolFor, comb, SIGNS, ZODIACS, BLOODS } = require('./traits');
 
 const BIRTH = '1998-08-16'; // 初始特质抽取种子（出生日期）
@@ -235,17 +235,35 @@ ok('候选全被禁 → 保留原特质、不补位、留痕告警（v0.4 §2 �
   assert.ok(p.profile.traits.some((t) => t.id === id), '原特质应保留');
   assert.ok(p.profile.ledger.some((l) => l.detail.includes('保留原特质')));
 });
-ok('成长补位按姓名赋权：同名同结果、换名换结果', () => {
-  const mk = (name) => {
-    const p = new Persona();
-    p.create({ name, birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
-    const id = p.profile.traits[0].id;
-    for (let i = 0; i < 3; i += 1) p.noteBlockedIntent(id);
-    return p.revise(id).added;
-  };
-  assert.strictEqual(mk('小蟹'), mk('小蟹'), '同名补位应确定性一致');
-  const names = ['小蟹', '阿蓝', '团团', '小满', '阿吉'].map(mk);
-  assert.ok(new Set(names).size > 1, '不同姓名补位全同，姓名赋权未生效');
+ok('姓名赋权：同名对同特质权重恒定、不同特质权重分化', () => {
+  assert.strictEqual(nameWeight('小蟹', 'warm'), nameWeight('小蟹', 'warm'), '权重应确定性可复现');
+  const ws = ['warm', 'calm', 'lively', 'curious'].map((t) => nameWeight('小蟹', t));
+  assert.ok(ws.every((w) => w >= 0.4 && w <= 2.8), '权重应落在 [0.4,2.8]');
+  assert.strictEqual(new Set(ws).size, ws.length, '不同特质应分到不同权重（偏重的前提）');
+});
+ok('姓名赋权：不同姓名改变同一特质的权重', () => {
+  const t = 'optimistic';
+  assert.notStrictEqual(nameWeight('小蟹', t), nameWeight('阿蓝', t), '换名应改变权重');
+});
+ok('成长补位按姓名加权：高亲和特质被抽中的频率显著更高', () => {
+  const cand = ['warm', 'calm', 'lively', 'curious', 'patient'];
+  const name = '小蟹';
+  const ranked = cand.slice().sort((a, b) => nameWeight(name, b) - nameWeight(name, a));
+  const rnd = mulberry32(20261122); // 固定序列，测试可复现
+  const cnt = {};
+  cand.forEach((c) => { cnt[c] = 0; });
+  for (let i = 0; i < 6000; i += 1) cnt[weightedPick(cand, name, rnd)] += 1;
+  assert.ok(cnt[ranked[0]] > cnt[ranked[ranked.length - 1]] * 1.3,
+    '最高权重应明显比最低权重更常被选中：' + JSON.stringify(cnt));
+});
+ok('成长补位留痕含姓名与亲和权重', () => {
+  const p = new Persona();
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const id = p.profile.traits[0].id;
+  for (let i = 0; i < 3; i += 1) p.noteBlockedIntent(id);
+  const r = p.revise(id);
+  assert.strictEqual(typeof r.weight, 'number', '应返回本次抽取的亲和权重');
+  assert.ok(p.profile.ledger.some((l) => l.detail.includes('加权补入') && l.detail.includes('小蟹')));
 });
 ok('销账后补位不会重复占用同一特质', () => {
   const p = new Persona({ rand: () => 0.5 });

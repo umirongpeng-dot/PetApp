@@ -5,7 +5,7 @@
 //   - 两级库：一级总库(brain/traits.js，94 特质带三标签) → 二级库(≥2/3 命中)
 //   - 出生日期(年月日)作伪随机种子，在二级库内确定性抽 3 个；宿主在二级库内自选 1 个
 //   - 特质槽上限 9；取消潜伏池，销账补位直接从二级库取
-//   - 改名不重抽初始特质（初始种子是出生日期）；成长补位改用当前姓名作种子
+//   - 改名不重抽初始特质（初始种子是出生日期）；成长补位按当前姓名加权抽取（亲和度+轮盘赌）
 //   - 模型只生成「说话风格 + 情绪基调」；特质由池子抽定，名字宿主独占
 //   - 生成一次固化、运行期只读；唯一变更入口 = 历史修正(销账)
 
@@ -40,7 +40,7 @@ function mulberry32(a) {
   };
 }
 
-// 以 seedStr 为种子，从 pool 确定性洗牌取前 count 个
+// 以 seedStr 为种子，从 pool 确定性洗牌取前 count 个（初始特质生成用）
 function pickBySeed(pool, seedStr, count) {
   const arr = pool.slice();
   const rnd = mulberry32(hashSeed(seedStr));
@@ -49,6 +49,33 @@ function pickBySeed(pool, seedStr, count) {
     const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
   }
   return arr.slice(0, Math.max(0, Math.min(count, arr.length)));
+}
+
+// ── 姓名赋权：姓名 × 特质 → 亲和权重，再按权重轮盘赌 ──
+// 权重确定性（同名对同特质恒定、可复现），抽取概率性（高权重特质更常被选中）。
+const NAME_W_MIN = 0.4;
+const NAME_W_MAX = 2.8;
+
+// 单条亲和权重：姓名与特质 id 组合 hash → [NAME_W_MIN, NAME_W_MAX]
+function nameWeight(name, traitId) {
+  const h = hashSeed(String(name || '') + '|' + String(traitId || ''));
+  const u = h / 4294967295;
+  return NAME_W_MIN + u * (NAME_W_MAX - NAME_W_MIN);
+}
+
+// 按姓名亲和权重从候选池轮盘赌抽一个；rnd 注入以便测试复现
+function weightedPick(candidates, name, rnd) {
+  const arr = candidates.slice();
+  if (!arr.length) return undefined;
+  const weights = arr.map((id) => nameWeight(name, id));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const rndFn = typeof rnd === 'function' ? rnd : Math.random;
+  let x = rndFn() * total;
+  for (let i = 0; i < arr.length; i += 1) {
+    x -= weights[i];
+    if (x < 0) return arr[i];
+  }
+  return arr[arr.length - 1]; // 浮点边界兜底
 }
 
 class Persona {
@@ -253,18 +280,19 @@ class Persona {
     }
 
     const removed = this.profile.traits.splice(idx, 1)[0];
-    // 姓名赋权：成长中新增的性格由当前姓名作种子确定性抽取（初始生成已改用出生日期）
+    // 姓名赋权：成长中新增的性格由当前姓名对候选的亲和权重轮盘赌抽取（初始生成已改用出生日期）
     const nm = (this.profile.identity && this.profile.identity.name) || '';
-    const pick = pickBySeed(candidates, nm, 1)[0];
+    const pick = weightedPick(candidates, nm, this.rand);
+    const wt = nameWeight(nm, pick);
     const added = { id: pick, source: o.source || 'revise', addedAt: this.now() };
     this.profile.traits.push(added);
     delete this.profile.counters[traitId];
     this.profile.ledger.push({
       ts: this.now(), type: o.type || 'revise',
       detail: (o.reason ? o.reason + '：' : '销账') + '「' + labelOf(traitId) + '」(来源:' + removed.source +
-        ')，补入「' + labelOf(added.id) + '」',
+        ')，按姓名「' + nm + '」加权补入「' + labelOf(added.id) + '」(亲和 ' + wt.toFixed(2) + ')',
     });
-    return { ok: true, removed: labelOf(traitId), added: labelOf(added.id), poolSize: pool.length };
+    return { ok: true, removed: labelOf(traitId), added: labelOf(added.id), poolSize: pool.length, weight: wt };
   }
 
   // 历史修正：销掉达标特质 → 从二级库补位（排除已占用/被禁/自身）→ 全程留痕
@@ -295,5 +323,5 @@ module.exports = {
   Persona, TRAITS, MAX_SLOTS, INIT_AUTO, DEFAULT_REVISE_THRESHOLD,
   traitById, labelOf,
   // 测试用
-  hashSeed, mulberry32, pickBySeed,
+  hashSeed, mulberry32, pickBySeed, nameWeight, weightedPick,
 };
