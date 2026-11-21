@@ -795,17 +795,16 @@ setInterval(() => {
   if (kind === 'model') {
     $('mBase').value = cfg.chat.baseURL || '';
     $('mModel').value = cfg.chat.model || '';
+    try { $('mPromptView').textContent = await petApi.chatPrompt(); } catch (e) { $('mPromptView').textContent = '（读取失败）' + e.message; }
   }
 })();
 
 // === 模型调用（原独立选项窗口，已并入面板）===
 async function modelApiCall() {
-  const prompt = $('mPrompt').value.trim();
-  if (!prompt) { $('mOut').textContent = '先填提示词'; return; }
   $('mOut').textContent = '调用中…';
   const r = await petApi.chatApi({
     baseURL: $('mBase').value.trim(), apiKey: $('mKey').value.trim(),
-    model: $('mModel').value.trim(), prompt,
+    model: $('mModel').value.trim(),
   });
   $('mOut').textContent = '';
   $('mResult').textContent = r.ok ? (r.text || '（空回复）') : ('失败：' + (r.error || ''));
@@ -839,11 +838,9 @@ $('mProbe').addEventListener('click', async () => {
   $('mScanOut').textContent = r.ok ? ('服务在线，模型：' + (r.models || []).join('、')) : ('服务不可用：' + (r.error || ''));
 });
 $('mLocalCall').addEventListener('click', async () => {
-  const prompt = $('mLocalPrompt').value.trim();
-  if (!prompt) { $('mLocalOut').textContent = '先填提示词'; return; }
   $('mLocalOut').textContent = '调用中…';
   const r = await petApi.chatLocal({
-    baseURL: $('mLocalUrl').value.trim(), model: $('mLocalModel').value.trim(), prompt,
+    baseURL: $('mLocalUrl').value.trim(), model: $('mLocalModel').value.trim(),
   });
   $('mLocalOut').textContent = '';
   $('mResult').textContent = r.ok ? (r.text || '（空回复）') : ('失败：' + (r.error || ''));

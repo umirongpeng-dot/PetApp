@@ -367,6 +367,18 @@ function openPanel(kind, petId) {
   panelWin.focus();
 }
 
+// 桌宠四性提示词：唯一来源，调用模型固定使用，不接收渲染层传入的内容
+const FOUR_NATURE_PROMPT = [
+  '你是桌宠的思维核心。你的全部设定就是以下四性，没有其它：',
+  '',
+  '【唯一性（约束）】人格底色、黑名单、白灰名单构成你的强制约束层；它们不参与衰减遗忘，只提供边界，不可违背。',
+  '【思维性（决策）】你是唯一的决策中枢与双向接口：读取约束、取用记忆素材，自行判断要不要开口、说什么、做什么。',
+  '【记忆性（素材）】你拥有长期记忆，按相关度与权重召回素材；记忆只提供素材，不替你做决定，也不回答“要不要开口”。',
+  '【行动性（执行）】你是纯执行器，把决策落成具体动作；同类动作去重、冷却，你不自行触碰记忆。',
+  '',
+  '四性链：唯一性（约束）→ 思维性（决策）→ 行动性（执行），记忆性为思维性供给素材。请始终以这套四性回应。',
+].join('\n');
+
 async function llmRequest(baseURL, apiKey, model, prompt) {
   const url = String(baseURL || '').replace(/\/+$/, '') + '/chat/completions';
   try {
@@ -1276,11 +1288,12 @@ function registerIpc() {
       (c && c.baseURL) || cfg.baseURL,
       (c && c.apiKey) || cfg.apiKey,
       (c && c.model) || cfg.model,
-      c && c.prompt
+      FOUR_NATURE_PROMPT
     );
   });
   ipcMain.handle('opt:chat:local', async (_e, c) =>
-    llmRequest((c && c.baseURL) || 'http://127.0.0.1:11434/v1', '', (c && c.model) || '', c && c.prompt));
+    llmRequest((c && c.baseURL) || 'http://127.0.0.1:11434/v1', '', (c && c.model) || '', FOUR_NATURE_PROMPT));
+  ipcMain.handle('opt:prompt', () => FOUR_NATURE_PROMPT);
   ipcMain.handle('opt:model:scan', () => ({ ok: true, models: scanGguf() }));
   ipcMain.handle('opt:model:probe', async (_e, baseURL) => {
     const u = String(baseURL || '').replace(/\/+$/, '') + '/models';

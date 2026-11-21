@@ -380,7 +380,6 @@
             <label class="opt-field">模型名<input id="mModel" type="text" placeholder="deepseek-chat" /></label>
           </div>
           <div class="row"><label class="opt-field">API Key<input id="mKey" type="password" placeholder="留空则用已保存配置" /></label></div>
-          <div class="row"><label class="opt-field">提示词<textarea id="mPrompt" placeholder="输入想让模型做的事…"></textarea></label></div>
           <div class="row"><button id="mCall" class="primary">调用</button><button id="mSave" class="plain">存为默认</button><span id="mOut" class="hint"></span></div>
         </div>
         <div class="opt-card">
@@ -389,8 +388,11 @@
           <div class="row"><button id="mScan" class="primary">扫描本地模型</button><button id="mProbe" class="plain">探测服务</button><span id="mScanOut" class="hint"></span></div>
           <div id="mModels"></div>
           <div class="row"><label class="opt-field">服务地址<input id="mLocalUrl" type="text" value="http://127.0.0.1:11434/v1" /></label><label class="opt-field">模型名（可选）<input id="mLocalModel" type="text" placeholder="自动取服务列表首个" /></label></div>
-          <div class="row"><label class="opt-field">提示词<textarea id="mLocalPrompt" placeholder="输入想让本地模型做的事…"></textarea></label></div>
           <div class="row"><button id="mLocalCall" class="primary">直接调用</button><span id="mLocalOut" class="hint"></span></div>
+        </div>
+        <div class="opt-card">
+          <h3>提示词（桌宠四性 · 固定，不可改）</h3>
+          <div id="mPromptView" class="opt-out" style="white-space:pre-wrap">加载中…</div>
         </div>
         <div class="opt-card"><h3>模型输出</h3><div id="mResult" class="opt-out">调用结果显示在这里。</div></div>
       </section>
