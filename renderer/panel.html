@@ -178,8 +178,11 @@
         </div>
         <div id="psEmpty" style="margin-top:10px;padding:12px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div style="font-weight:500;margin-bottom:6px">生成初始人格（一次性，生成后只读）</div>
-          <label class="field"><span>名字（必填 · 同时是抽取特质的种子，同名必得同一性格）</span>
+          <label class="field"><span>名字（必填 · 身份字段；改名不重抽，成长补位时作种子）</span>
             <input id="psName0" type="text" placeholder="如：小蟹" />
+          </label>
+          <label class="field"><span>出生日期（必填 · 年月日，初始特质的抽取种子；同生日必得同一性格）</span>
+            <input id="psBirth" type="date" />
           </label>
           <div class="row">
             <select id="psZodiac"><option>鼠</option><option>牛</option><option>虎</option><option>兔</option><option>龙</option><option>蛇</option><option>马</option><option>羊</option><option>猴</option><option>鸡</option><option>狗</option><option>猪</option></select>
@@ -188,10 +191,10 @@
           </div>
           <label class="field"><span>宿主自选 1 个特质（限二级库内：可点名，也可让系统池内随机）</span>
             <div class="row"><input id="psKeyword" type="text" placeholder="如：和气、好奇、恋安逸" /><button id="psSearch" class="plain">检索</button></div>
-            <select id="psHostTrait" style="width:100%;margin-top:5px"><option value="">（不选，只按名字抽 3 个）</option><option value="random">池内随机挑一个</option></select>
+            <select id="psHostTrait" style="width:100%;margin-top:5px"><option value="">（不选，只按生日抽 3 个）</option><option value="random">池内随机挑一个</option></select>
           </label>
           <button id="psGenerate" class="primary">生成并固化</button>
-          <div class="hint">名字作种子在二级库内确定性抽 3 个 + 宿主自选 1 个 = 初始 4 槽（上限 9）。模型只补「说话风格 + 情绪基调」；特质不由模型决定。</div>
+          <div class="hint">出生日期作种子在二级库内确定性抽 3 个 + 宿主自选 1 个 = 初始 4 槽（上限 9）。模型只补「说话风格 + 情绪基调」；特质不由模型决定。姓名改为成长中新增性格的赋权种子。</div>
         </div>
         <div id="psBody" style="display:none;margin-top:10px">
           <div style="padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">

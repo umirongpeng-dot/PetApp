@@ -260,7 +260,7 @@ ok('黑名单在宿主发言时当场截断，不进模型且记一次被拦意�
 console.log('\n【人格演化 / 心理活动】');
 function makePersona() {
   const p = new Persona({ now: () => BASE, rand: () => 0.5 });
-  const r = p.create({ name: '小鱼', zodiac: '龙', blood: 'B', sign: '白羊', hostTrait: 'curious' });
+  const r = p.create({ name: '小鱼', birthDate: '2000-01-01', zodiac: '龙', blood: 'B', sign: '白羊', hostTrait: 'curious' });
   assert.ok(r.ok, '人格生成失败');
   return p;
 }

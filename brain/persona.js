@@ -3,9 +3,9 @@
 // 人格档案核心（纯逻辑，不依赖 Electron / 模型）
 // 规则来源：交接包第 10 节《自我 / 人格设计定稿》（2026-11-21 15:20 版）
 //   - 两级库：一级总库(brain/traits.js，94 特质带三标签) → 二级库(≥2/3 命中)
-//   - 名字作伪随机种子，在二级库内确定性抽 3 个；宿主在二级库内自选 1 个
+//   - 出生日期(年月日)作伪随机种子，在二级库内确定性抽 3 个；宿主在二级库内自选 1 个
 //   - 特质槽上限 9；取消潜伏池，销账补位直接从二级库取
-//   - 改名不重抽特质：名字只在首次生成时作种子
+//   - 改名不重抽初始特质（初始种子是出生日期）；成长补位改用当前姓名作种子
 //   - 模型只生成「说话风格 + 情绪基调」；特质由池子抽定，名字宿主独占
 //   - 生成一次固化、运行期只读；唯一变更入口 = 历史修正(销账)
 
@@ -130,17 +130,24 @@ class Persona {
   }
 
   // 生成初始档案（一次）。
-  // name 必需（作伪随机种子）；hostTrait 可为特质名/'random'；不传则只抽 3 个。
-  create({ name, zodiac, blood, sign, hostTrait, modelResult }) {
+  // name 必需（身份，宿主独占）；birthDate 必需（YYYY-MM-DD，初始特质的抽取种子）；
+  // hostTrait 可为特质名/'random'；不传则只抽 3 个。
+  create({ name, birthDate, zodiac, blood, sign, hostTrait, modelResult }) {
     const nm = String(name || '').trim();
-    if (!nm) return { ok: false, error: '名字必填：它同时是抽取特质的种子' };
+    if (!nm) return { ok: false, error: '名字必填（身份字段）' };
     if (this.profile) return { ok: false, error: '人格已生成，禁止重新生成（运行期只读）' };
+
+    // 出生日期标准化：接受 YYYY-MM-DD / YYYY-M-D，统一成 YYYY-MM-DD 作种子
+    const bdRaw = String(birthDate || '').trim();
+    const m = bdRaw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return { ok: false, error: '出生日期必填，格式 YYYY-MM-DD（它是初始特质的抽取种子）' };
+    const bd = m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0');
 
     const pool = this.poolOf(sign, zodiac, blood);
     if (!pool.length) return { ok: false, error: '二级库为空，无法生成（请检查星座/生肖/血型输入）' };
 
     const parsed = this.parseModelResult(modelResult);
-    const autoIds = pickBySeed(pool, nm, Math.min(INIT_AUTO, pool.length));
+    const autoIds = pickBySeed(pool, bd, Math.min(INIT_AUTO, pool.length));
 
     const slots = autoIds.map((id) => ({ id, source: 'auto', addedAt: this.now() }));
 
@@ -165,7 +172,8 @@ class Persona {
       createdAt: this.now(),
       origin: {
         zodiac, blood, sign,
-        seed: nm,          // 首次生成时的名字，仅作种子记录
+        birthDate: bd,     // 初始特质的抽取种子（年月日）
+        seed: bd,          // 兼容旧字段：现指向出生日期，不再是名字
         poolSize: pool.length,
         pool: pool.slice(), // 固化二级库，销账补位只在此池内取
       },
@@ -177,7 +185,7 @@ class Persona {
       ledger: [{
         ts: this.now(),
         type: 'create',
-        detail: '初始人格生成：二级库' + pool.length + '项，按名字「' + nm + '」种子抽' + autoIds.length +
+        detail: '初始人格生成：二级库' + pool.length + '项，按出生日期「' + bd + '」种子抽' + autoIds.length +
           '项' + (hostPick ? ' + 宿主自选1项' : ''),
       }],
     };
@@ -194,7 +202,7 @@ class Persona {
     if (prev !== next) {
       this.profile.ledger.push({
         ts: this.now(), type: 'rename',
-        detail: '改名为「' + next + '」；特质不重抽（名字仅在首次生成时作种子）',
+        detail: '改名为「' + next + '」；特质不重抽（初始种子是出生日期，姓名只在成长补位时赋权）',
       });
     }
     return { ok: true, name: next, retrait: false };
@@ -245,7 +253,9 @@ class Persona {
     }
 
     const removed = this.profile.traits.splice(idx, 1)[0];
-    const pick = candidates[Math.floor(this.rand() * candidates.length) % candidates.length];
+    // 姓名赋权：成长中新增的性格由当前姓名作种子确定性抽取（初始生成已改用出生日期）
+    const nm = (this.profile.identity && this.profile.identity.name) || '';
+    const pick = pickBySeed(candidates, nm, 1)[0];
     const added = { id: pick, source: o.source || 'revise', addedAt: this.now() };
     this.profile.traits.push(added);
     delete this.profile.counters[traitId];

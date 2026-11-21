@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const { Persona, TRAITS, labelOf, hashSeed, pickBySeed } = require('./persona');
 const { poolFor, comb, SIGNS, ZODIACS, BLOODS } = require('./traits');
 
+const BIRTH = '1998-08-16'; // 初始特质抽取种子（出生日期）
 let pass = 0, fail = 0;
 function ok(name, fn) {
   try { fn(); console.log('  ✓ ' + name); pass += 1; }
@@ -43,22 +44,27 @@ ok('池内特质都满足命中 ≥2 类', () => {
   });
 });
 
-console.log('\n== 二、名字作种子抽取 ==');
-ok('同名同池必得同样 3 个特质（确定性）', () => {
-  const mk = () => new Persona().create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+console.log('\n== 二、出生日期作种子抽取 ==');
+ok('同生日同池必得同样 3 个特质（确定性）', () => {
+  const mk = () => new Persona().create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   const a = mk(), b = mk();
   assert.deepStrictEqual(a.profile.traits.map((t) => t.id), b.profile.traits.map((t) => t.id));
 });
-ok('同池不同名可抽出不同组合', () => {
-  const ids = (n) => new Persona().create({ name: n, zodiac: '鼠', blood: 'AB', sign: '水瓶' })
+ok('换名字不影响初始特质（姓名不再是初始种子）', () => {
+  const ids = (n) => new Persona().create({ name: n, birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' })
     .profile.traits.map((t) => t.id).join(',');
-  const set = new Set(['小蟹', '阿蓝', '团团', '小满', '阿吉'].map(ids));
-  assert.ok(set.size > 1, '5 个名字抽出同一组合，种子失效');
+  assert.strictEqual(ids('小蟹'), ids('阿蓝'), '改名字不应改变初始抽取结果');
+});
+ok('同池不同生日可抽出不同组合', () => {
+  const ids = (b) => new Persona().create({ name: '小蟹', birthDate: b, zodiac: '鼠', blood: 'AB', sign: '水瓶' })
+    .profile.traits.map((t) => t.id).join(',');
+  const set = new Set(['1998-08-16', '2000-01-01', '1990-05-20', '1988-12-03', '2005-07-09'].map(ids));
+  assert.ok(set.size > 1, '5 个生日抽出同一组合，种子失效');
 });
 ok('抽出的 3 个互不重复且都在池内', () => {
   const p = new Persona();
   const pool = p.poolOf('水瓶', '鼠', 'AB');
-  const r = p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   const ids = r.profile.traits.map((t) => t.id);
   assert.strictEqual(ids.length, 3);
   assert.strictEqual(new Set(ids).size, 3);
@@ -78,9 +84,9 @@ console.log('\n== 三、槽位与宿主自选 ==');
 ok('初始 3+1=4 槽，来源标记正确', () => {
   const p = new Persona();
   const pool = p.poolOf('水瓶', '鼠', 'AB');
-  const auto = pickBySeed(pool, '小蟹', 3);
+  const auto = pickBySeed(pool, BIRTH, 3);
   const host = TRAITS.find((t) => pool.includes(t.id) && !auto.includes(t.id));
-  const r = p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: host.label });
+  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: host.label });
   const src = r.profile.traits.map((t) => t.source);
   assert.strictEqual(r.profile.traits.length, 4, JSON.stringify(src));
   assert.deepStrictEqual(src, ['auto', 'auto', 'auto', 'host']);
@@ -88,15 +94,15 @@ ok('初始 3+1=4 槽，来源标记正确', () => {
 ok('宿主点名池内特质（近义词可解析）', () => {
   const p = new Persona();
   const pool = p.poolOf('水瓶', '鼠', 'AB');
-  const target = TRAITS.find((t) => pool.includes(t.id) && !pickBySeed(pool, '小蟹', 3).includes(t.id));
+  const target = TRAITS.find((t) => pool.includes(t.id) && !pickBySeed(pool, BIRTH, 3).includes(t.id));
   const syn = target.synonyms[0];
-  const r = p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: syn });
+  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: syn });
   assert.ok(r.profile.traits.some((t) => t.id === target.id), '近义词「' + syn + '」未解析到 ' + target.id);
 });
 ok('宿主 random = 池内随机（不越池、不重复）', () => {
   const p = new Persona({ rand: () => 0.99 });
   const pool = p.poolOf('水瓶', '鼠', 'AB');
-  const r = p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: 'random' });
+  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: 'random' });
   const host = r.profile.traits.find((t) => t.source === 'host');
   assert.ok(host && pool.includes(host.id));
   assert.strictEqual(new Set(r.profile.traits.map((t) => t.id)).size, 4);
@@ -105,41 +111,52 @@ ok('池外特质点名被忽略（不越出二级库）', () => {
   const p = new Persona();
   const pool = p.poolOf('水瓶', '鼠', 'AB');
   const outside = TRAITS.find((t) => !pool.includes(t.id));
-  const r = p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: outside.label });
+  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: outside.label });
   assert.strictEqual(r.profile.traits.length, 3, '池外特质被塞进槽位');
 });
 ok('宿主不选则只有 3 槽', () => {
-  const r = new Persona().create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const r = new Persona().create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   assert.strictEqual(r.profile.traits.length, 3);
 });
 ok('槽位上限 9（MAX_SLOTS）', () => {
   assert.strictEqual(new Persona().MAX_SLOTS, 9);
 });
 ok('取消潜伏池：档案里没有 latent 字段', () => {
-  const r = new Persona().create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const r = new Persona().create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   assert.ok(!('latent' in r.profile), '仍存在 latent');
 });
 ok('二级库固化进档案（origin.pool 非空）', () => {
-  const r = new Persona().create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const r = new Persona().create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   assert.ok(Array.isArray(r.profile.origin.pool) && r.profile.origin.pool.length >= 16);
   assert.strictEqual(r.profile.origin.poolSize, r.profile.origin.pool.length);
 });
 
 console.log('\n== 四、只读与改名 ==');
-ok('名字必填（种子缺失则拒绝）', () => {
-  const r = new Persona().create({ zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+ok('名字必填（身份字段）', () => {
+  const r = new Persona().create({ birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   assert.strictEqual(r.ok, false);
   assert.ok(/名字/.test(r.error));
 });
+ok('出生日期必填且格式校验（初始种子）', () => {
+  const base = { name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' };
+  const miss = new Persona().create(Object.assign({}, base));
+  assert.strictEqual(miss.ok, false);
+  assert.ok(/出生日期/.test(miss.error));
+  const bad = new Persona().create(Object.assign({}, base, { birthDate: 'abc' }));
+  assert.strictEqual(bad.ok, false);
+  const ok1 = new Persona().create(Object.assign({}, base, { birthDate: '1998-8-6' }));
+  assert.strictEqual(ok1.ok, true);
+  assert.strictEqual(ok1.profile.origin.birthDate, '1998-08-06', '日期应标准化为 YYYY-MM-DD');
+});
 ok('重复生成被拒', () => {
   const p = new Persona();
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
-  const r = p.create({ name: '阿蓝', zodiac: '牛', blood: 'O', sign: '狮子' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const r = p.create({ name: '阿蓝', birthDate: '2000-01-01', zodiac: '牛', blood: 'O', sign: '狮子' });
   assert.strictEqual(r.ok, false);
 });
 ok('改名只改 identity，不重抽特质', () => {
   const p = new Persona();
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   const before = p.profile.traits.map((t) => t.id).join(',');
   const r = p.setName('阿蓝');
   assert.strictEqual(r.ok, true);
@@ -147,11 +164,12 @@ ok('改名只改 identity，不重抽特质', () => {
   assert.strictEqual(p.profile.identity.name, '阿蓝');
   assert.strictEqual(p.profile.traits.map((t) => t.id).join(','), before);
   assert.ok(p.profile.ledger.some((l) => l.type === 'rename'));
-  assert.strictEqual(p.profile.origin.seed, '小蟹', '种子应保持首次生成时的名字');
+  assert.strictEqual(p.profile.origin.seed, BIRTH, '初始种子应固化为出生日期，不随改名变化');
+  assert.strictEqual(p.profile.origin.birthDate, BIRTH);
 });
 ok('空名被拒', () => {
   const p = new Persona();
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   assert.strictEqual(p.setName('  ').ok, false);
 });
 
@@ -179,7 +197,7 @@ ok('池外特质检索为空（宿主不能越池）', () => {
 console.log('\n== 六、历史修正（销账）==');
 ok('低于阈值不销账', () => {
   const p = new Persona();
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   const id = p.profile.traits[0].id;
   p.noteBlockedIntent(id);
   assert.strictEqual(p.shouldRevise(id), false);
@@ -187,7 +205,7 @@ ok('低于阈值不销账', () => {
 });
 ok('达阈值销账：槽数不减、补位来自二级库、留痕', () => {
   const p = new Persona({ rand: () => 0 });
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   const id = p.profile.traits[0].id;
   const pool = p.profile.origin.pool;
   for (let i = 0; i < 3; i += 1) p.noteBlockedIntent(id);
@@ -205,7 +223,7 @@ ok('达阈值销账：槽数不减、补位来自二级库、留痕', () => {
 });
 ok('候选全被禁 → 保留原特质、不补位、留痕告警（v0.4 §2 兜底）', () => {
   const p = new Persona({ rand: () => 0 });
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
   const id = p.profile.traits[0].id;
   for (let i = 0; i < 3; i += 1) p.noteBlockedIntent(id);
   const forbidden = p.profile.origin.pool.filter((x) => x !== id);
@@ -217,9 +235,21 @@ ok('候选全被禁 → 保留原特质、不补位、留痕告警（v0.4 §2 �
   assert.ok(p.profile.traits.some((t) => t.id === id), '原特质应保留');
   assert.ok(p.profile.ledger.some((l) => l.detail.includes('保留原特质')));
 });
+ok('成长补位按姓名赋权：同名同结果、换名换结果', () => {
+  const mk = (name) => {
+    const p = new Persona();
+    p.create({ name, birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+    const id = p.profile.traits[0].id;
+    for (let i = 0; i < 3; i += 1) p.noteBlockedIntent(id);
+    return p.revise(id).added;
+  };
+  assert.strictEqual(mk('小蟹'), mk('小蟹'), '同名补位应确定性一致');
+  const names = ['小蟹', '阿蓝', '团团', '小满', '阿吉'].map(mk);
+  assert.ok(new Set(names).size > 1, '不同姓名补位全同，姓名赋权未生效');
+});
 ok('销账后补位不会重复占用同一特质', () => {
   const p = new Persona({ rand: () => 0.5 });
-  p.create({ name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: 'random' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: 'random' });
   const id = p.profile.traits[1].id;
   for (let i = 0; i < 3; i += 1) p.noteBlockedIntent(id);
   p.revise(id);
@@ -231,7 +261,7 @@ console.log('\n== 七、人格注入 ==');
 ok('systemLine 含名字/特质/风格/基调与自我保持约束', () => {
   const p = new Persona();
   p.create({
-    name: '小蟹', zodiac: '鼠', blood: 'AB', sign: '水瓶',
+    name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶',
     modelResult: '{"style":"短句、爱反问","tone":"平静偏愉悦"}',
   });
   const line = p.systemLine();

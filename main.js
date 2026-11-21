@@ -1031,8 +1031,10 @@ function startHttpServer(port, attempt = 0) {
         if (persona.profile) return json(400, { ok: false, error: '人格已生成，禁止重新生成（运行期只读）' });
         const zodiac = String(data.zodiac || ''), blood = String(data.blood || ''), sign = String(data.sign || '');
         const name = String(data.name || '').trim();
+        const birthDate = String(data.birthDate || '').trim();
         if (!zodiac || !blood || !sign) return json(400, { ok: false, error: '需提供生肖/血型/星座' });
-        if (!name) return json(400, { ok: false, error: '需提供名字：它同时是抽取特质的种子' });
+        if (!name) return json(400, { ok: false, error: '需提供名字（身份字段）' });
+        if (!birthDate) return json(400, { ok: false, error: '需提供出生日期（YYYY-MM-DD，初始特质的抽取种子）' });
         const ov = persona.overlap(zodiac, blood, sign);
         const prompt = persona.buildPrompt(zodiac, blood, sign, ov.traits);
         const raw = await llmChat([
@@ -1041,7 +1043,7 @@ function startHttpServer(port, attempt = 0) {
         ]);
         // hostTrait 支持：特质名/近义词，或 'random'（池内随机）
         const r = persona.create({
-          name, zodiac, blood, sign,
+          name, birthDate, zodiac, blood, sign,
           hostTrait: String(data.hostTrait || data.hostTraitLabel || ''),
           modelResult: raw,
         });

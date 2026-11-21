@@ -367,15 +367,17 @@ $('psSearch').addEventListener('click', async () => {
   const sel = { zodiac: $('psZodiac').value, blood: $('psBlood').value, sign: $('psSign').value };
   const r = await psFetch('search', Object.assign({ keyword: kw }, sel));
   const opts = (r.results || []).map((v) => '<option>' + v + '</option>').join('');
-  $('psHostTrait').innerHTML = '<option value="">（不选，只按名字抽 3 个）</option><option value="random">池内随机挑一个</option>' +
+  $('psHostTrait').innerHTML = '<option value="">（不选，只按生日抽 3 个）</option><option value="random">池内随机挑一个</option>' +
     (opts || '<option value="" disabled>（二级库内无匹配）</option>');
 });
 $('psGenerate').addEventListener('click', async () => {
   const name = $('psName0').value.trim();
-  if (!name) { $('psState').textContent = '请先填名字（它是抽取特质的种子）'; return; }
+  if (!name) { $('psState').textContent = '请先填名字（身份字段）'; return; }
+  const birthDate = $('psBirth').value;
+  if (!birthDate) { $('psState').textContent = '请先填出生日期（初始特质的抽取种子）'; return; }
   $('psState').textContent = '生成中…';
   const r = await psFetch('generate', {
-    name,
+    name, birthDate,
     zodiac: $('psZodiac').value, blood: $('psBlood').value, sign: $('psSign').value,
     hostTrait: $('psHostTrait').value || '',
   });
