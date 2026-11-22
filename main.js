@@ -18,6 +18,7 @@ const { Mind } = require('./brain/think');
 const evolve = require('./brain/evolve');
 const affect = require('./brain/affect');
 const mental = require('./brain/mental');
+const calibrate = require('./brain/calibrate');
 const insula = require('./brain/insula');
 
 const ROOT = __dirname;
@@ -635,11 +636,34 @@ function evaluateMental(role, text, source) {
     });
     mindState.mentalHistory = hist.slice(-60);
     saveMindState();
+    sampleValence(r.state);   // θ_val 校准采样（append-only，长期积累）
     if (memory) {
       try { memory.logMental(r.state, r.state.kind === 'topic' ? '话题' : (source || 'chat')); } catch {}
     }
     return r;
   } catch (e) { console.error('[mind] 心理活动计算失败:', e.message); return null; }
+}
+
+/** θ_val 校准采样：append-only 落 valence 流，不给人看、只喂校准算法 */
+function valenceSamplePath() { return path.join(DATA_DIR, '记忆库', 'calibration', 'valence.jsonl'); }
+function sampleValence(st) {
+  if (!st) return;
+  try {
+    const dir = path.dirname(valenceSamplePath());
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(valenceSamplePath(), JSON.stringify({
+      at: st.at, valence: st.valence, label: st.label, kind: st.kind,
+    }) + '\n', 'utf8');
+  } catch (e) { console.error('[calibrate] 采样失败:', e.message); }
+}
+function readValenceSamples(limit = 20000) {
+  try {
+    const p = valenceSamplePath();
+    if (!fs.existsSync(p)) return [];
+    return fs.readFileSync(p, 'utf8').split('\n').filter(Boolean)
+      .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+      .filter(Boolean).slice(-limit);
+  } catch { return []; }
 }
 
 /** 当前心理活动（读时衰减，不跑定时器）：唯一的心情数据源 */
@@ -1028,6 +1052,22 @@ function startHttpServer(port, attempt = 0) {
         saveMindState();
         return json(200, { ok: true, snapshot: mind.snapshot() });
       }
+      if (action === 'calibrate') {
+        // 采样分析结果：apply=true 时把推荐值写进 config.mind.thetaVal（样本不足则拒绝）
+        const stats = calibrate.analyze(readValenceSamples());
+        if (data.apply) {
+          if (!stats.enough || stats.recommended == null) {
+            return json(200, { ok: false, applied: false, stats, error: stats.reason });
+          }
+          config.mind.thetaVal = stats.recommended;
+          mind.setCfg(Object.assign({}, config.mind, {
+            bedtime: (config.schedule && config.schedule.bedtime) || config.mind.bedtime,
+          }));
+          saveConfig();
+          return json(200, { ok: true, applied: true, thetaVal: stats.recommended, stats });
+        }
+        return json(200, { ok: true, applied: false, stats });
+      }
       if (action === 'config') {
         const allow = ['enabled', 'useModel', 'thetaVal', 'quietFactor', 'intervalSec',
           'speakPerHour', 'selfRepeatMin', 'wakeTime', 'bedtime'];
@@ -1112,6 +1152,16 @@ function startHttpServer(port, attempt = 0) {
         labels: mental.LABELS,
         words: affect.WORDS.map((w) => w.w),
         inertia: { valenceHalfLifeMin: mental.VALENCE_HALF_LIFE_MIN, arousalHalfLifeMin: mental.AROUSAL_HALF_LIFE_MIN, deadZone: mental.DEAD_ZONE },
+      });
+    }
+    if (url.pathname === '/calibration' && req.method === 'GET') {
+      const samples = readValenceSamples();
+      const stats = calibrate.analyze(samples);
+      return json(200, {
+        ok: true,
+        current: Number((config.mind && config.mind.thetaVal) || calibrate.THETA_MIN),
+        stats,
+        samplePath: path.relative(DATA_DIR, valenceSamplePath()),
       });
     }
     if (url.pathname === '/conversations' && req.method === 'GET') {

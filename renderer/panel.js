@@ -772,9 +772,30 @@ function renderMind(d) {
   $('mindQuiet').value = d.cfg ? d.cfg.quietFactor : 0.6;
 }
 
+let calData = null;
+async function loadCalibration() {
+  try {
+    const r = await fetch('/calibration');
+    calData = await r.json();
+    const s = calData.stats || {};
+    const q = s.quantiles || {};
+    $('calStats').textContent = '当前 θ_val = ' + Number(calData.current).toFixed(2)
+      + '　| 总采样 ' + (s.total || 0) + ' 条，有效情绪 ' + (s.effective || 0) + ' 条'
+      + '\n分位数 |v|：P10 ' + q.p10 + ' · P25 ' + q.p25 + ' · P50 ' + q.p50
+      + ' · P75 ' + q.p75 + ' · P90 ' + q.p90 + '　| 均值 ' + s.meanAbs;
+    $('calStats').style.whiteSpace = 'pre-wrap';
+    const rec = s.recommended;
+    $('calRecommend').textContent = rec != null
+      ? '建议 θ_val = ' + rec + '（' + s.reason + '）'
+      : '样本不足：' + (s.reason || '继续积累');
+    $('calApply').disabled = rec == null;
+  } catch (e) { $('calStats').textContent = '读取失败：' + e.message; }
+}
+
 async function loadMind() {
   const d = await mindFetch(null);
   renderMind(d);
+  await loadCalibration();
   await loadBias();
   let sec = null;
   try { sec = await petApi.whisperInterval(); } catch (e) {}
@@ -834,6 +855,19 @@ $('biasList').addEventListener('click', async (e) => {
 });
 
 $('mindRefresh').addEventListener('click', loadMind);
+if ($('calRefresh')) $('calRefresh').addEventListener('click', async () => {
+  await loadCalibration();
+  $('calOut').textContent = calData && calData.stats && calData.stats.reason || '';
+});
+if ($('calApply')) $('calApply').addEventListener('click', async () => {
+  if (!confirm('按采样的 P75 分位数设置 θ_val？会通过 /mind config 生效，影响情绪过闸频率。')) return;
+  const d = await mindFetch('calibrate', { apply: true });
+  $('calOut').textContent = d.applied
+    ? ('已应用 θ_val = ' + d.thetaVal)
+    : ('未应用：' + (d.error || d.stats.reason || '未知原因'));
+  await loadCalibration();
+  if (d.applied) { $('mindTheta').value = d.thetaVal; }
+});
 $('mindThink').addEventListener('click', async () => {
   $('mindOut').textContent = '正在决策…';
   const r = await mindFetch('think', { force: true });

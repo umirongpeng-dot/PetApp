@@ -365,6 +365,21 @@
           <div id="mindOut" class="hint" style="margin-top:6px"></div>
         </div>
         <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div class="row" style="align-items:center;margin-bottom:6px">
+            <strong style="font-size:14px">θ_val 校准</strong>
+            <button id="calRefresh" class="plain" style="margin-left:auto">重新分析</button>
+          </div>
+          <div class="hint" style="line-height:1.6">
+            情绪路阈值 |valence|/θ_val ≥ 1 才过闸。按真实心情采样的分位数定阈值，排除平静与话题样本。
+          </div>
+          <div id="calStats" class="hint" style="margin:6px 0;line-height:1.7">加载中…</div>
+          <div class="row">
+            <span id="calRecommend" style="flex:1"></span>
+            <button id="calApply" class="plain">应用推荐值</button>
+          </div>
+          <div id="calOut" class="hint" style="margin-top:6px"></div>
+        </div>
+        <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div style="font-weight:500;margin-bottom:6px">白 / 灰名单（召回偏好 · TTL 自动失效）</div>
           <div class="hint" style="margin-bottom:6px">白名单命中后召回加权、闸门优先过；灰名单压低召回。TTL 留空为永久，单位小时。销账会写审计。</div>
           <div class="row" style="margin-bottom:6px">
