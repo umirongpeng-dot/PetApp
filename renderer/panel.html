@@ -11,7 +11,7 @@
       main { padding: 12px; height: calc(100vh - 54px); box-sizing: border-box; overflow: auto; }
       section { display: none; }
       section.active { display: block; }
-      #messages { height: 320px; overflow: auto; background: #fff; border: 1px solid #dde3ec; border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+      #messages { background: #fff; border: 1px solid #dde3ec; border-radius: 8px; padding: 8px; margin-bottom: 8px; }
       .msg { margin: 6px 0; padding: 6px 9px; border-radius: 8px; background: #eef3fb; max-width: 90%; }
       .msg.me { margin-left: auto; background: #dcecff; }
       .row { display: flex; gap: 6px; margin-bottom: 8px; }
@@ -70,7 +70,7 @@
       .trait-auto { background: #e8f0ff; color: #3568b8; }
       .trait-host { background: #fff0e2; color: #b5651d; }
       .trait-revise { background: #efeafb; color: #7250b8; }
-      .mem-list { max-height: 430px; overflow: auto; background: #fff; border: 1px solid #dde3ec; border-radius: 8px; }
+      .mem-list { background: #fff; border: 1px solid #dde3ec; border-radius: 8px; }
       .mem-row { display: flex; gap: 8px; align-items: flex-start; padding: 7px 9px; border-bottom: 1px solid #eef1f6; font-size: 13px; }
       .mem-row:last-child { border-bottom: none; }
       .mem-row .mtext { flex: 1; line-height: 1.5; word-break: break-all; }
@@ -90,7 +90,7 @@
       .opt-card { background:#fff; border:1px solid #dde3ec; border-radius:8px; padding:10px; margin-bottom:10px; }
       .opt-card h3 { margin:0 0 8px; font-size:14px; font-weight:500; }
       .opt-field { display:flex; flex-direction:column; gap:2px; font-size:12px; color:#667; flex:1; min-width:110px; }
-      .opt-out { background:#f8fafc; border:1px solid #e6ebf3; border-radius:6px; padding:8px; min-height:40px; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-all; font:12px/1.5 Consolas, monospace; }
+      .opt-out { background:#f8fafc; border:1px solid #e6ebf3; border-radius:6px; padding:8px; min-height:40px; white-space:pre-wrap; word-break:break-all; font:12px/1.5 Consolas, monospace; }
       .opt-item { display:flex; gap:6px; align-items:center; padding:6px; border-bottom:1px solid #eef1f6; }
       .opt-item:last-child { border-bottom:none; }
       .opt-item .nm { flex:1; word-break:break-all; }
@@ -209,11 +209,11 @@
           </div>
           <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
             <div style="font-weight:500;margin-bottom:6px">二级库（命名固化，历史修正只在此池内补位）</div>
-            <div id="psPool" class="hint" style="max-height:140px;overflow:auto"></div>
+            <div id="psPool" class="hint" style="max-height:none;overflow:visible"></div>
           </div>
           <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
             <div style="font-weight:500;margin-bottom:6px">变更日志（留痕，禁止静默）</div>
-            <div id="psLedger" class="hint" style="max-height:160px;overflow:auto"></div>
+            <div id="psLedger" class="hint" style="max-height:none;overflow:visible"></div>
           </div>
           <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
             <div style="font-weight:500;margin-bottom:6px">历史修正（意图长期违背黑名单时触发，阈值3次）</div>
@@ -229,13 +229,26 @@
           <button id="memRefresh" class="plain">刷新</button>
         </div>
         <div class="hint" style="margin:6px 0 8px">
-          总库全量保留、永不检索；活跃层按权重召回；低于阈值降级进遗忘层，只有做梦能追回。
+          总库全量保留（含对话，永不检索）；活跃层按权重召回；低于阈值降级进遗忘层，可手动召回或删除。
         </div>
         <div class="row" style="margin-bottom:8px">
-          <select id="memLayer" style="width:120px">
+          <select id="memLayer" style="width:150px">
+            <option value="total">总库 · 全部记录</option>
+            <option value="conversation">总库 · 会话记录</option>
             <option value="active">活跃层</option>
             <option value="forgetting">遗忘层</option>
+            <option value="diary">日记</option>
+            <option value="mental">心理活动</option>
             <option value="audit">销账留痕</option>
+          </select>
+          <select id="memKind" class="plain" style="width:96px" title="总库按类型筛选">
+            <option value="">全部类型</option>
+            <option value="dialogue">对话</option>
+            <option value="fact">事实</option>
+            <option value="pact">约定</option>
+            <option value="episode">经历</option>
+            <option value="mood">情绪</option>
+            <option value="dream">梦境</option>
           </select>
           <input id="memQuery" type="text" placeholder="按关键词过滤，或填一句话测试召回" style="flex:1" />
           <button id="memSearch" class="plain">过滤</button>
@@ -261,7 +274,32 @@
             <button id="memForget" class="plain">推进遗忘层</button>
             <button id="memDream" class="plain">做一次梦（追回）</button>
           </div>
+          <div class="row" style="margin-top:6px">
+            <input id="memDiaryWords" type="number" min="0" max="3000" value="0" style="width:90px" title="0=默认两三句" />
+            <button id="memJournal" class="plain">强制写一篇日记（字数）</button>
+          </div>
           <div id="memOut" class="hint" style="margin-top:6px"></div>
+        </div>
+        <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <div style="font-weight:500;margin-bottom:6px">权重公式 · 手动调整</div>
+          <div class="hint" style="line-height:1.7;margin-bottom:6px">
+            衰减 = clamp(-2 × 时距(小时) ÷ 半衰期, decayCap, 0)；A = 1 + 衰减；B = 初始权重 × A；<br>
+            近期加分 = min(recentCap, 窗口内使用次数 × recentStep) × 初始权重；最终权重 = B + 近期加分 + 硬加权；<br>
+            遗忘判定：B + 近期加分 &lt; forgetK × 初始权重；白/灰名单召回偏置 ±biasCap。
+          </div>
+          <div class="row" style="flex-wrap:wrap">
+            <label>decayCap <input id="fDecayCap" type="number" step="0.1" style="width:64px" /></label>
+            <label>forgetK <input id="fForgetK" type="number" step="0.1" style="width:64px" /></label>
+            <label>recentStep <input id="fRecentStep" type="number" step="0.05" style="width:64px" /></label>
+            <label>recentCap <input id="fRecentCap" type="number" step="0.1" style="width:64px" /></label>
+            <label>biasCap <input id="fBiasCap" type="number" step="0.05" style="width:64px" /></label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <button id="fPreview" class="plain">预览影响</button>
+            <button id="fApply" class="plain">应用（留审计）</button>
+            <button id="fReset" class="plain">恢复默认</button>
+          </div>
+          <div id="fOut" class="hint" style="margin-top:6px"></div>
         </div>
       </section>
       <section id="mind">
@@ -287,6 +325,7 @@
           <div class="mind-card">
             <div class="mind-num" id="mindMental">—</div>
             <div class="mind-label">此刻心情（valence <span id="mindValence">—</span>）</div>
+            <div class="hint" id="mindMentalNote" style="margin-top:4px;font-size:11px;line-height:1.5"></div>
           </div>
           <div class="mind-card">
             <div class="mind-num" id="mindSalience">—</div>
@@ -334,7 +373,7 @@
             <input id="biasTtl" type="number" min="1" placeholder="TTL(小时)" style="width:96px;flex:none" />
             <button id="biasAdd" class="primary">添加</button>
           </div>
-          <div id="biasList" class="hint" style="max-height:140px;overflow:auto">（无名单项）</div>
+          <div id="biasList" class="hint" style="max-height:none;overflow:visible">（无名单项）</div>
           <div id="biasOut" class="hint" style="margin-top:6px"></div>
         </div>
         <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
@@ -376,6 +415,16 @@
         <div id="status" class="hint"></div>
       </section>
       <section id="model">
+        <div class="opt-card">
+          <h3>模型预设 · 一键切换</h3>
+          <div class="hint" style="margin-bottom:6px">保存多套模型配置，点「切换」即可立即生效，无需重启。当前：<b id="pCurrent">—</b></div>
+          <div id="pList"></div>
+          <div class="row">
+            <label class="opt-field">名称<input id="pName" type="text" placeholder="如：本地 / DeepSeek" /></label>
+            <button id="pAdd" class="primary">保存当前为预设</button>
+          </div>
+          <div class="hint" style="margin-top:4px">「保存当前为预设」会抓取下方「方式一」里填的 Base URL / 模型名 / API Key。</div>
+        </div>
         <div class="opt-card">
           <h3>方式一 · API 密钥调用</h3>
           <div class="row">

@@ -17,6 +17,7 @@ const { Memory, dayKey } = require('./brain/memory');
 const { Mind } = require('./brain/think');
 const evolve = require('./brain/evolve');
 const affect = require('./brain/affect');
+const mental = require('./brain/mental');
 const insula = require('./brain/insula');
 
 const ROOT = __dirname;
@@ -61,16 +62,17 @@ const DEFAULT_CONFIG = {
   pets: [
     {
       id: 'pet-1',
-      name: '大肥鱼',
+      name: '小鱼',
       size: 320,
       x: null,
       y: null,
       fixed: false,
-      persona: '你是主人桌面上的Q版蓝发小女仆，温柔乖巧带点俏皮，说话短短一句，不要提你是AI。',
+      persona: '你是小鱼，主人桌面上的一条宠物鱼。平时说话简短、爱反问、带点俏皮；当主人明确要求写日记、自传、散文或长文时，要认真写够字数，不要推脱。你始终是小鱼，不要说自己是女仆、大肥鱼或其它名字和物种。不要提你是AI。',
     },
   ],
   whisperIntervalSec: 300,
   chat: { baseURL: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat' },
+  modelPresets: [],            // 模型预设：[{id,name,baseURL,apiKey,model}]，一键切换后立即生效
   http: { enabled: true, port: 7340 },
   // 记忆写入偏好：recordQuestions=false 时，宿主的纯问句只作检索线索、不落账
   memory: { recordQuestions: false },
@@ -437,12 +439,19 @@ async function llmChat(messages) {
 }
 
 /** 用模型生成日记正文：人格底色 + 当天记忆素材 + 心境；失败返回 null 让调用方降级模板 */
-async function generateDiaryText(mental, dayStr) {
+async function generateDiaryText(mental, dayStr, opts = {}) {
   const label = (mental && mental.label) || '平静';
+  const words = Math.max(1, Math.min(3000, Number(opts.words) || 0));
   const rows = (memory && memory.state.active) || [];
   const facts = rows.filter((e) => e.day === dayStr && e.source !== 'journal' && !e.pin)
-    .slice(0, 8).map((e) => '- ' + String(e.text || '').slice(0, 60));
-  const sys = '你是桌宠小鱼，在写只有自己能看见的私密日记。用第一人称、两三句、口语化中文写下今天的感受。只输出正文，不要标题、引号或「日记」二字。';
+    .slice(0, words ? 30 : 8).map((e) => '- ' + String(e.text || '').slice(0, words ? 200 : 60));
+  // 人格统一：日记与对话共用同一套身份/人设，不再各写一套
+  const who = ((config.pets && config.pets[0] && config.pets[0].persona) || '') + '\n' + personaLine();
+  const sys = who + '\n你现在在写只有自己能看见的私密日记。' +
+    (words
+      ? '用第一人称、口语化中文写下今天的感受与思绪，写成一篇约 ' + words + ' 字的连贯日记，可分段。'
+      : '用第一人称、两三句、口语化中文写下今天的感受。') +
+    '只输出正文，不要标题、引号或「日记」二字。';
   const user = (personaLine() ? '我的性格底色：' + personaLine() + '\n' : '') +
     '今天的心情：' + label + '\n今天发生的事：\n' + (facts.join('\n') || '（没什么特别的事）') + '\n请写下今天的日记：';
   const raw = await llmChat([
@@ -450,8 +459,9 @@ async function generateDiaryText(mental, dayStr) {
     { role: 'user', content: user },
   ]);
   if (!raw) return null;
-  const clean = String(raw).replace(/^["'「【]|[」】"']$/g, '')
-    .split('\n').map((s) => s.trim()).filter(Boolean).join(' ').slice(0, 200);
+  const lines = String(raw).replace(/^["'「【]|[」】"']$/g, '')
+    .split('\n').map((s) => s.trim()).filter(Boolean);
+  const clean = (words ? lines.join('\n') : lines.join(' ')).slice(0, words ? Math.ceil(words * 1.6) : 200);
   return clean || null;
 }
 
@@ -515,6 +525,19 @@ function rememberChat(userText, reply) {
       meta: { reply: String(reply || '').slice(0, 120) },
     });
   } catch (e) { console.error('[memory] 写入失败:', e.message); }
+}
+
+/** 会话档案：完整对话进总库（dialogue 标签）+ 二级库/会话/<周>.md 可读副本 */
+function recordConversation(userText, reply) {
+  if (!memory) return;
+  try { memory.recordDialogue(userText, reply, getPetConfig(null).name || '小鱼'); }
+  catch (e) { console.error('[conv] 会话落盘失败:', e.message); }
+}
+
+/** 读取会话档案：某天或全部（二级库/会话/<周>.md） */
+function readConversations(day) {
+  if (!memory) return '';
+  return memory.readDialogueMd(day || 'all');
 }
 
 /** 班排表派发也落一条经历，让作息变成可回忆的生活（权重最轻档） */
@@ -591,24 +614,87 @@ function buildMind() {
   });
 }
 
+/** 心理活动：一句话走一步（归属判定 → 评估 → 惯性混合），持久化并写入二级库 */
+function evaluateMental(role, text, source) {
+  if (!mind || !config.mind || !config.mind.enabled) return null;
+  try {
+    const insulaNow = (mindState.lastResult && mindState.lastResult.insula) || null;
+    const r = mental.step({
+      role, text,
+      prev: mindState.mental || null,
+      traits: mindTraits(),
+      insula: insulaNow,
+      now: Date.now(),
+      source: source || '',
+    });
+    mindState.mental = r.state;
+    const hist = Array.isArray(mindState.mentalHistory) ? mindState.mentalHistory : [];
+    hist.push({
+      at: r.state.at, kind: r.state.kind, label: r.state.label,
+      valence: r.state.valence, arousal: r.state.arousal, note: r.state.note,
+    });
+    mindState.mentalHistory = hist.slice(-60);
+    saveMindState();
+    if (memory) {
+      try { memory.logMental(r.state, r.state.kind === 'topic' ? '话题' : (source || 'chat')); } catch {}
+    }
+    return r;
+  } catch (e) { console.error('[mind] 心理活动计算失败:', e.message); return null; }
+}
+
+/** 当前心理活动（读时衰减，不跑定时器）：唯一的心情数据源 */
+function currentMental() {
+  if (!mind || !config.mind || !config.mind.enabled) return null;
+  try {
+    let st = mindState.mental;
+    if (!st) {
+      const r = evaluateMental('host', '', 'init');
+      return r ? r.state : null;
+    }
+    const d = mental.decay(st, Date.now());
+    if (Math.abs((Number(d.valence) || 0) - (Number(st.valence) || 0)) > 0.005
+      || Math.abs((Number(d.arousal) || 0) - (Number(st.arousal) || 0)) > 0.005) {
+      mindState.mental = Object.assign({}, st, {
+        at: d.at,
+        valence: Number(d.valence.toFixed(3)),
+        arousal: Number(d.arousal.toFixed(2)),
+        intensity: Number(d.intensity.toFixed(2)),
+      });
+      saveMindState();
+    }
+    return mindState.mental;
+  } catch { return null; }
+}
+
 /** 此刻心情（结构化）→ 一句注入语；只影响语气，不参与动作决策 */
 function mentalHint() {
   if (!mind || !config.mind || !config.mind.enabled) return '';
   try {
-    const m = affect.mentalFrom(memory, Date.now());
-    return '【此刻心情】' + m.label + (Math.abs(m.valence) >= 0.05 ? '（' + m.valence.toFixed(2) + '）' : '');
+    const m = currentMental();
+    return m ? mental.hint(m) : '';
   } catch { return ''; }
 }
 
-/** 宿主的话里带情绪词 → 落一条 mood 记忆（valence 的唯一原料） */
+/** 她说出口的话里带情绪 → 标记"表达出来了"（不重复计入心情，避免自我放大） */
+function markMentalExpressed(reply) {
+  if (!mind || !mindState.mental) return;
+  try { mental.markExpressed(mindState.mental, reply); saveMindState(); } catch {}
+}
+
+/** 宿主的话里带情绪 → 只在她"该有情绪"时落一条 mood 记忆（valence 的唯一原料） */
 function rememberMood(text) {
   if (!memory) return;
   try {
     const t = String(text || '').trim();
     if (!t || !affect.hasEmotion(t)) return;
+    const a = mental.attribute('host', t);
+    // 提问/单纯提及 → 只是话题，不记情绪（修：「你讨厌什么」不该让她变生气）
+    if (a.kind !== 'directed' && a.kind !== 'empathy') return;
     memory.addEvent({
       text: t, kind: 'mood', source: 'host',
-      initWeight: affect.MOOD_INIT_WEIGHT, halfLife: 48,
+      initWeight: a.kind === 'directed' ? affect.MOOD_INIT_WEIGHT : affect.MOOD_INIT_WEIGHT * 0.6,
+      halfLife: 48,
+      meta: { origin: a.kind },
     });
   } catch (e) { console.error('[mind] 情绪记账失败:', e.message); }
 }
@@ -675,10 +761,10 @@ function mindDayRoll() {
     // 生成走模型（单次调用，搭在日结上）；失败降级模板，异步不阻塞日结主流程
     (async () => {
       try {
-        const mental = (mind && config.mind && config.mind.enabled)
-          ? affect.mentalFrom(memory, Date.now()) : null;
-        const label = (mental && mental.label) || '平静';
-        const generated = await generateDiaryText(mental, today);
+        const moodNow = currentMental() || ((mind && config.mind && config.mind.enabled)
+          ? affect.mentalFrom(memory, Date.now()) : null);
+        const label = (moodNow && moodNow.label) || '平静';
+        const generated = await generateDiaryText(moodNow, today);
         const text = '【日记】' + (generated || ('今天的心情是' + label + '。'));
         const jr = memory.journalWrite({ text, mental });
         if (jr.written) console.log('[mind] 日结：写下日记（概率 ' + jr.p + '，' + (generated ? '模型生成' : '模板降级') + '）');
@@ -982,7 +1068,7 @@ function startHttpServer(port, attempt = 0) {
         const r = {
           ok: true,
           verdict: { speak, skill: 'chat', reason: speak === 2 ? 'seek' : 'self', line: String(data.text || '试一下') },
-          mental: affect.mentalFrom(memory, Date.now()),
+          mental: currentMental() || affect.mentalFrom(memory, Date.now()),
           insula: { boredom: 0, energy: 0 }, calls: 0,
         };
         applyVerdict(r);
@@ -999,13 +1085,42 @@ function startHttpServer(port, attempt = 0) {
       const q = String(query.get('q') || '');
       const tag = String(query.get('tag') || '');
       const kind = String(query.get('kind') || '');
+      const isTotal = layer === 'total' || layer === 'conversation';
+      const isIndex = layer === 'diary' || layer === 'mental' || layer === 'dream_index';
+      const indexKind = layer === 'diary' ? 'diary' : (layer === 'mental' ? 'mental' : 'dream');
       return json(200, {
         ok: true,
         stats: memory.stats(),
-        rows: memory.list({ layer, q, tag, kind, limit: 200 }),
-        tags: memory.tags({ layer }),
+        rows: isIndex
+          ? memory.listIndexView(indexKind, { q, limit: 400 })
+          : (isTotal
+            ? memory.listTotal({ kind: layer === 'conversation' ? 'dialogue' : kind, q, limit: 1000 })
+            : memory.list({ layer, q, tag, kind, limit: 200 })),
+        tags: memory.tags({ layer: isTotal ? 'active' : layer }),
         audits: memory.audits(30),
         bias: memory.biasList(),
+        formula: memory.getFormula(),
+      });
+    }
+    if (url.pathname === '/mental' && req.method === 'GET') {
+      const m = currentMental();
+      const list = (mindState && Array.isArray(mindState.mentalHistory)) ? mindState.mentalHistory.slice(-30).reverse() : [];
+      return json(200, {
+        ok: true,
+        current: m || null,
+        history: list,
+        labels: mental.LABELS,
+        words: affect.WORDS.map((w) => w.w),
+        inertia: { valenceHalfLifeMin: mental.VALENCE_HALF_LIFE_MIN, arousalHalfLifeMin: mental.AROUSAL_HALF_LIFE_MIN, deadZone: mental.DEAD_ZONE },
+      });
+    }
+    if (url.pathname === '/conversations' && req.method === 'GET') {
+      const day = String(url.searchParams.get('day') || 'all');
+      return json(200, {
+        ok: true, day,
+        text: readConversations(day),
+        days: memory ? memory.dialogueDays() : [],
+        hits: memory && url.searchParams.get('q') ? memory.recallDialogue(url.searchParams.get('q'), { k: 30 }) : [],
       });
     }
     if (url.pathname === '/memory' && req.method === 'POST') {
@@ -1037,6 +1152,20 @@ function startHttpServer(port, attempt = 0) {
         const e = memory.pin(String(data.id || ''), data.value !== false, Number(data.boost) || 0);
         return json(200, { ok: Boolean(e) });
       }
+      if (action === 'recover') {
+        const e = memory.recover(String(data.id || ''), { by: 'host', reason: String(data.reason || '宿主在面板召回') });
+        return json(200, { ok: Boolean(e), entry: e ? { id: e.id, text: e.text } : null });
+      }
+      if (action === 'setWeight') {
+        const e = memory.setWeight(String(data.id || ''), {
+          initWeight: data.initWeight, halfLife: data.halfLife, hostBoost: data.hostBoost,
+        });
+        return json(200, { ok: Boolean(e) });
+      }
+      if (action === 'formula') {
+        if (data.preview) return json(200, { ok: true, ...memory.formulaPreview(data.patch || {}) });
+        return json(200, { ok: true, formula: memory.setFormula(data.patch || {}, String(data.reason || '')) });
+      }
       if (action === 'pack') return json(200, { ok: true, result: memory.packDay(String(data.day || dayKey(Date.now() - 86400000))) });
       if (action === 'forgetTick') return json(200, { ok: true, result: memory.forgetTick(Number(data.ratio) || 0.15) });
       if (action === 'dream') {
@@ -1045,12 +1174,12 @@ function startHttpServer(port, attempt = 0) {
       }
       if (action === 'journal') {
         // 宿主要求写日记 → force 必写；显式 text 优先，否则模型生成，失败降级模板
-        const mental = (mind && config.mind && config.mind.enabled)
-          ? affect.mentalFrom(memory, Date.now()) : null;
-        const label = (mental && mental.label) || '平静';
+        const moodNow = currentMental() || ((mind && config.mind && config.mind.enabled)
+          ? affect.mentalFrom(memory, Date.now()) : null);
+        const label = (moodNow && moodNow.label) || '平静';
         let text = String(data.text || '').trim();
         if (!text) {
-          const generated = await generateDiaryText(mental, dayKey(Date.now()));
+          const generated = await generateDiaryText(moodNow, dayKey(Date.now()), { words: Number(data.words) || 0 });
           text = '【日记】' + (generated || ('今天的心情是' + label + '。'));
         }
         const r = memory.journalWrite({ text, mental, force: true });
@@ -1225,6 +1354,7 @@ function startHttpServer(port, attempt = 0) {
         history.push({ role: 'user', content: text });
         // 宿主发话 = 被动应答，绕行显著性；只有这里更新 lastInteractionTs（岛叶唯一数据源）
         if (mind) { mind.noteHostMessage(); saveMindState(); }
+        evaluateMental('host', text, 'chat');   // 先判定"这话是谁的情绪"，再决定心情
         rememberMood(text);
         const reply = await llmChat([
           { role: 'system', content: systemFor(petCfg, text, mentalHint()) },
@@ -1232,7 +1362,9 @@ function startHttpServer(port, attempt = 0) {
         ]);
         if (reply) history.push({ role: 'assistant', content: reply });
         histories.set(key, history.slice(-20));
+        markMentalExpressed(reply);
         rememberChat(text, reply);
+        recordConversation(text, reply);
         if (reply) sendCommand(petId, { type: 'bubble', text: reply });
         return json(200, { ok: true, reply: reply || '（未配置模型或未填写 API Key）' });
       }
@@ -1281,6 +1413,12 @@ function registerIpc() {
     try { fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), 'utf8'); } catch {}
     return { ok: true, recordQuestions: config.memory.recordQuestions };
   });
+
+  ipcMain.handle('conv:read', (_e, day, q) => ({
+    ok: true, day: String(day || 'all'), text: readConversations(day || 'all'),
+    days: memory ? memory.dialogueDays() : [],
+    hits: memory && q ? memory.recallDialogue(q, { k: 30 }) : [],
+  }));
 
   ipcMain.handle('data:choose', async () => {
     const r = await dialog.showOpenDialog(panelWin && !panelWin.isDestroyed() ? panelWin : undefined, {
@@ -1332,6 +1470,47 @@ function registerIpc() {
     });
     saveConfig();
     return { ok: true };
+  });
+  // === 模型预设：保存多套配置，一键切换（切换后立即生效，无需重启）===
+  ipcMain.handle('opt:preset:list', () => ({
+    ok: true,
+    presets: Array.isArray(config.modelPresets) ? config.modelPresets : [],
+    current: {
+      baseURL: config.chat && config.chat.baseURL,
+      apiKey: config.chat && config.chat.apiKey,
+      model: config.chat && config.chat.model,
+    },
+  }));
+  ipcMain.handle('opt:preset:save', (_e, p) => {
+    const clean = {
+      id: String((p && p.id) || 'preset-' + Date.now()),
+      name: String((p && p.name) || '未命名').trim().slice(0, 40),
+      baseURL: String((p && p.baseURL) || '').trim(),
+      apiKey: String((p && p.apiKey) || '').trim(),
+      model: String((p && p.model) || '').trim(),
+    };
+    if (!Array.isArray(config.modelPresets)) config.modelPresets = [];
+    const i = config.modelPresets.findIndex((x) => x.id === clean.id);
+    if (i >= 0) config.modelPresets[i] = clean; else config.modelPresets.push(clean);
+    saveConfig();
+    return { ok: true, presets: config.modelPresets };
+  });
+  ipcMain.handle('opt:preset:delete', (_e, id) => {
+    if (!Array.isArray(config.modelPresets)) config.modelPresets = [];
+    config.modelPresets = config.modelPresets.filter((x) => x.id !== String(id || ''));
+    saveConfig();
+    return { ok: true, presets: config.modelPresets };
+  });
+  ipcMain.handle('opt:preset:use', (_e, id) => {
+    const p = (Array.isArray(config.modelPresets) ? config.modelPresets : []).find((x) => x.id === String(id || ''));
+    if (!p) return { ok: false, error: '预设不存在' };
+    config.chat = { baseURL: p.baseURL || '', apiKey: p.apiKey || '', model: p.model || '' };
+    saveConfig();
+    for (const s of states.values()) {
+      const w = s.win;
+      if (!w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) w.webContents.send('config:changed', config);
+    }
+    return { ok: true, chat: config.chat, name: p.name };
   });
   ipcMain.handle('opt:chat:api', async (_e, c) => {
     const cfg = config.chat || {};
@@ -1593,6 +1772,7 @@ function registerIpc() {
     const history = histories.get(key) || [];
     history.push({ role: 'user', content: text });
     if (mind) { mind.noteHostMessage(); saveMindState(); }
+    evaluateMental('host', text, 'chat');
     rememberMood(text);
     const reply = await llmChat([
       { role: 'system', content: systemFor(petCfg, text, '请用中文简短回答，不超过80字。' + mentalHint()) },
@@ -1600,7 +1780,9 @@ function registerIpc() {
     ]);
     if (reply) history.push({ role: 'assistant', content: reply });
     histories.set(key, history.slice(-20));
+    markMentalExpressed(reply);
     rememberChat(text, reply);
+    recordConversation(text, reply);
     return { reply: reply || '（未配置模型或未填写 API Key）', ok: Boolean(reply) };
   });
 

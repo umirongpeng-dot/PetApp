@@ -400,8 +400,8 @@ $('psRevise').addEventListener('click', async () => {
 // === 记忆库 ===
 const memBase = () => 'http://127.0.0.1:' + ((cfg && cfg.http && cfg.http.port) || 7340) + '/memory';
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const MEM_SRC = { host: '宿主说的', agent: '我自己', journal: '日记', dream: '梦', system: '系统' };
-const MEM_KIND = { fact: '事实', pact: '约定', episode: '经历', mood: '情绪', dream: '梦境', chat: '事实', action: '经历', note: '约定', journal: '日记' };
+const MEM_SRC = { host: '宿主说的', agent: '我自己', journal: '日记', dream: '梦', system: '系统', diary: '日记存档', mental: '心理活动存档' };
+const MEM_KIND = { fact: '事实', pact: '约定', episode: '经历', mood: '情绪', dream: '梦境', chat: '事实', action: '经历', note: '约定', journal: '日记', dialogue: '对话', mental: '心理活动' };
 let memTag = ''; // 当前标签筛选（第三层）
 const MEM_PAGE_SIZE = 15;
 let memPage = 1;
@@ -438,17 +438,27 @@ function renderMemRows(rows) {
   if (!rows.length) return '<div class="hint" style="padding:10px">（这一层还是空的）</div>';
   return rows.map((r) => {
     const badges = [];
-    badges.push(r.pin ? '<span class="mem-badge pin">永不遗忘</span>' : '<span class="mem-badge">权重 ' + Number(r.weight).toFixed(2) + '</span>');
+    const isTotalNow = r.layer === 'total';
+    badges.push(r.layer === 'index' ? '<span class="mem-badge">二级库 · 周档</span>'
+      : (isTotalNow ? '<span class="mem-badge">原始账本</span>'
+        : (r.pin ? '<span class="mem-badge pin">永不遗忘</span>' : '<span class="mem-badge">权重 ' + Number(r.weight).toFixed(2) + '</span>')));
     badges.push('<span class="mem-badge' + (r.source === 'host' ? ' host' : r.source === 'dream' ? ' dream' : '') + '">' + (MEM_SRC[r.source] || r.source) + '</span>');
     badges.push('<span class="mem-badge">' + (MEM_KIND[r.kind] || r.kind) + '</span>');
+    if (r.dialogue) badges.push('<span class="mem-badge host">双方对话</span>');
     const lbls = (r.entities || []).map((x) => '<span class="lbl ent">' + esc(x) + '</span>').join('') + (r.topics || []).map((x) => '<span class="lbl top">' + esc(x) + '</span>').join('');
+    const isForget = r.layer === 'forgetting';
+    const isTotal = r.layer === 'total' || r.layer === 'index';
+    const text = esc(String(r.text || '')).replace(/\n/g, '<br>');
+    const acts = r.layer === 'index' ? '<span class="hint">二级库 · ' + esc(r.week || '') + '</span>'
+      : (isTotal ? '<span class="hint">总库只读</span>' :
+      '<button class="plain" data-mem-pin="' + esc(r.id) + '" data-pin="' + (r.pin ? '0' : '1') + '">' + (r.pin ? '解钉' : '置顶') + '</button>' +
+      '<button class="plain" data-mem-weight="' + esc(r.id) + '">调权</button>' +
+      (isForget ? '<button class="plain" data-mem-recover="' + esc(r.id) + '">召回</button>' : '') +
+      '<button class="plain" data-mem-del="' + esc(r.id) + '">删</button>');
     return '<div class="mem-row">' +
-      '<div class="mtext">' + badges.join('') + lbls + esc(r.text) + '</div>' +
+      '<div class="mtext">' + badges.join('') + lbls + text + '</div>' +
       '<div class="mmeta">' + new Date(r.at).toLocaleString() + (r.count > 1 ? '<br>重复 ×' + r.count : '') + '</div>' +
-      '<div class="mact">' +
-        '<button class="plain" data-mem-pin="' + esc(r.id) + '" data-pin="' + (r.pin ? '0' : '1') + '">' + (r.pin ? '解钉' : '置顶') + '</button>' +
-        '<button class="plain" data-mem-del="' + esc(r.id) + '">删</button>' +
-      '</div></div>';
+      '<div class="mact">' + acts + '</div></div>';
   }).join('');
 }
 
@@ -477,6 +487,7 @@ async function loadMemory() {
     const d = await memFetch(null);
     if (!d.ok) { $('memList').innerHTML = '<div class="hint" style="padding:10px">' + esc(d.error || '读取失败') + '</div>'; return; }
     renderMemStat(d.stats);
+    paintFormula(d.formula);
     const rows = d.audits || [];
     memRowsCache = rows.map((a) => '<div class="mem-row"><div class="mtext">' + esc(a.text) + '</div><div class="mmeta">' +
       new Date(a.at).toLocaleString() + '<br>由 ' + esc(a.by) + (a.reason ? ' · ' + esc(a.reason) : '') + '</div></div>');
@@ -486,13 +497,32 @@ async function loadMemory() {
     return;
   }
   const q = $('memQuery').value.trim();
-  const d = await memFetch(null, null, { layer, q, tag: memTag });
+  const isIndexLayer = layer === 'diary' || layer === 'mental';
+  const d = await memFetch(null, null, {
+    layer, q,
+    tag: isIndexLayer ? '' : memTag,
+    kind: layer === 'total' ? $('memKind').value : '',
+  });
   if (!d.ok) { $('memList').innerHTML = '<div class="hint" style="padding:10px">' + esc(d.error || '读取失败') + '</div>'; return; }
   renderMemStat(d.stats);
   renderMemTags(d.tags);
+  paintFormula(d.formula);
   memRowsCache = d.rows || [];
   memPage = 1;
   paintMemPage();
+  if (layer === 'total' || layer === 'conversation') {
+    $('memList').insertAdjacentHTML('afterbegin', '<div class="hint" style="padding:8px">总库为原始账本（append-only），同一条记忆会与活跃/遗忘层重复显示；对话带「双方对话」标记。</div>');
+  }
+  if (isIndexLayer) {
+    $('memList').insertAdjacentHTML('afterbegin', '<div class="hint" style="padding:8px">'
+      + (layer === 'diary'
+        ? '日记来源：二级库\日记\<周>.md（正文 + 触发方式 + 当时心情），与 桌面\桌宠记忆\diary\ 的可读副本同源。'
+        : '心理活动来源：二级库\心理活动\<周>.md（心情 / 效价 / 唤醒 / 强度 / 归属 / 念头）。话题型只留念头，不改心情。')
+      + '</div>');
+  }
+  if (layer === 'forgetting') {
+    $('memList').insertAdjacentHTML('afterbegin', '<div class="hint" style="padding:8px">遗忘层：可「召回」（重置衰减、不限次数、留审计）或「删」（留销账痕迹）。</div>');
+  }
 }
 
 $('memPrev').addEventListener('click', () => { memPage--; paintMemPage(); });
@@ -515,6 +545,22 @@ $('memList').addEventListener('click', async (e) => {
   const pinBtn = e.target.closest('[data-mem-pin]');
   if (pinBtn) {
     await memFetch('pin', { id: pinBtn.dataset.memPin, value: pinBtn.dataset.pin === '1', boost: 2 });
+    return loadMemory();
+  }
+  const recBtn = e.target.closest('[data-mem-recover]');
+  if (recBtn) {
+    const d = await memFetch('recover', { id: recBtn.dataset.memRecover, reason: '宿主在面板召回' });
+    $('memOut').textContent = d.ok ? '已召回，衰减计时重置（审计已留痕）' : '召回失败：' + (d.error || '条目不存在');
+    return loadMemory();
+  }
+  const wBtn = e.target.closest('[data-mem-weight]');
+  if (wBtn) {
+    const initW = prompt('初始权重（0.05 ~ 10，越大越不易遗忘）：', '1');
+    if (initW == null) return;
+    const hl = prompt('半衰期（小时，1 ~ 8760，越大衰减越慢）：', '168');
+    if (hl == null) return;
+    const d = await memFetch('setWeight', { id: wBtn.dataset.memWeight, initWeight: Number(initW), halfLife: Number(hl) });
+    $('memOut').textContent = d.ok ? '已调整单条权重（审计已留痕）' : '调整失败：' + (d.error || '');
     return loadMemory();
   }
   const delBtn = e.target.closest('[data-mem-del]');
@@ -546,6 +592,42 @@ $('memDream').addEventListener('click', async () => {
   const d = await memFetch('dream', {});
   $('memOut').textContent = d.recalled ? '梦见了：「' + d.recalled.text.slice(0, 30) + '」→ 已追回活跃层' : '这一觉没梦见什么（概率事件）';
   loadMemory();
+});
+$('memJournal').addEventListener('click', async () => {
+  const words = Math.max(0, Math.min(3000, Number($('memDiaryWords').value) || 0));
+  $('memOut').textContent = '正在生成日记（0 表示默认两三句）…';
+  const d = await memFetch('journal', { words });
+  $('memOut').textContent = d.ok
+    ? '日记已写入：' + String((d.result && d.result.event && d.result.event.text) || '').slice(0, 80)
+    : '生成失败：' + (d.error || '');
+});
+$('memKind').addEventListener('change', loadMemory);
+
+// === 权重公式面板 ===
+const FORMULA_KEYS = ['decayCap', 'forgetK', 'recentStep', 'recentCap', 'biasCap'];
+function paintFormula(f) {
+  if (!f) return;
+  for (const k of FORMULA_KEYS) { const el = $('f' + k[0].toUpperCase() + k.slice(1)); if (el) el.value = f[k]; }
+}
+function readFormulaPatch() {
+  const p = {};
+  for (const k of FORMULA_KEYS) { const el = $('f' + k[0].toUpperCase() + k.slice(1)); if (el) p[k] = el.value; }
+  return p;
+}
+if ($('fPreview')) $('fPreview').addEventListener('click', async () => {
+  const d = await memFetch('formula', { preview: true, patch: readFormulaPatch() });
+  if (!d.ok) { $('fOut').textContent = '预览失败：' + (d.error || ''); return; }
+  $('fOut').textContent = '影响预览：活跃层中将被判遗忘 ' + d.before.activeForgotten + ' → ' + d.after.activeForgotten
+    + ' 条；遗忘层中将被救回 ' + d.before.forgettingSaved + ' → ' + d.after.forgettingSaved + ' 条。';
+});
+if ($('fApply')) $('fApply').addEventListener('click', async () => {
+  if (!confirm('应用新公式？会影响所有记忆的遗忘判定，操作将记入审计。')) return;
+  const d = await memFetch('formula', { patch: readFormulaPatch(), reason: '宿主在面板调整公式' });
+  $('fOut').textContent = d.ok ? '已应用：' + JSON.stringify(d.formula) : '应用失败：' + (d.error || '');
+});
+if ($('fReset')) $('fReset').addEventListener('click', async () => {
+  const d = await memFetch('formula', { patch: { decayCap: -2, forgetK: -0.5, recentStep: 0.15, recentCap: 0.6, biasCap: 0.2 }, reason: '宿主恢复默认公式' });
+  if (d.ok) { paintFormula(d.formula); $('fOut').textContent = '已恢复默认。'; }
 });
 
 // === 程序与数据（安装级） ===
@@ -635,6 +717,14 @@ function renderMind(d) {
   barSet('mindEnergyBar', d.energy, d.energy < 0.3);
   $('mindMental').textContent = d.mental ? d.mental.label : '—';
   $('mindValence').textContent = d.mental ? Number(d.mental.valence).toFixed(2) : '—';
+  const mNote = $('mindMentalNote');
+  if (mNote) {
+    mNote.textContent = d.mental
+      ? ('唤醒 ' + Number(d.mental.arousal || 0).toFixed(2) + ' · 强度 ' + Number(d.mental.intensity || 0).toFixed(2)
+        + (d.mental.kind ? ' · 归属 ' + ({ self: '她说', directed: '冲她', empathy: '感染', topic: '话题' }[d.mental.kind] || d.mental.kind) : '')
+        + (d.mental.note ? ' · ' + d.mental.note : ''))
+      : '';
+  }
   $('mindSalience').textContent = d.salience ? Number(d.salience.value).toFixed(2) : '—';
   $('mindGate').textContent = d.gateOpen ? '开' : '关';
   $('mindIdle').textContent = Number(d.idleH).toFixed(1);
@@ -797,8 +887,55 @@ setInterval(() => {
   if (kind === 'model') {
     $('mBase').value = cfg.chat.baseURL || '';
     $('mModel').value = cfg.chat.model || '';
+    renderPresets();
   }
 })();
+
+// === 模型预设切换 ===
+function isCurrentPreset(p, cur) {
+  return p.baseURL === cur.baseURL && p.model === cur.model && p.apiKey === cur.apiKey;
+}
+async function renderPresets() {
+  const r = await petApi.presetList();
+  const list = r.presets || [];
+  const cur = r.current || {};
+  const matched = list.find((p) => isCurrentPreset(p, cur));
+  $('pCurrent').textContent = matched ? matched.name : ((cur.model || '未设置') + (cur.baseURL ? ' @ ' + cur.baseURL.replace(/^https?:\/\//, '') : ''));
+  $('pList').innerHTML = list.length
+    ? list.map((p) => {
+        const active = matched && p.id === matched.id;
+        return '<div class="opt-item"><span class="opt-badge">' + (active ? '当前' : '预设') + '</span>' +
+          '<span class="nm">' + esc(p.name) + ' <span class="hint">' + esc(p.model || '') + (p.baseURL ? ' @ ' + esc(p.baseURL.replace(/^https?:\/\//, '')) : '') + '</span></span>' +
+          '<button class="plain" data-use="' + esc(p.id) + '">切换</button>' +
+          '<button class="plain" data-del="' + esc(p.id) + '">删除</button></div>';
+      }).join('')
+    : '<div class="hint">还没有预设。填好下方配置后点「保存当前为预设」。</div>';
+}
+$('pList').addEventListener('click', async (e) => {
+  const use = e.target.closest && e.target.closest('[data-use]');
+  const del = e.target.closest && e.target.closest('[data-del]');
+  if (use) {
+    const r = await petApi.presetUse(use.dataset.use);
+    $('pCurrent').textContent = r.ok ? ('已切换到：' + r.name) : ('切换失败：' + (r.error || ''));
+    // 同步下方表单，避免显示与生效配置不一致
+    if (r.ok && r.chat) { $('mBase').value = r.chat.baseURL || ''; $('mModel').value = r.chat.model || ''; }
+    cfg = (await petApi.getConfig()).config;
+    await renderPresets();
+  } else if (del) {
+    await petApi.presetDelete(del.dataset.del);
+    await renderPresets();
+  }
+});
+$('pAdd').addEventListener('click', async () => {
+  const name = $('pName').value.trim() || ('预设 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }));
+  const r = await petApi.presetSave({
+    name,
+    baseURL: $('mBase').value.trim(), apiKey: $('mKey').value.trim(), model: $('mModel').value.trim(),
+  });
+  $('pName').value = '';
+  $('pCurrent').textContent = '已保存：' + name + '（保存预设不会切换当前模型，点「切换」才生效）';
+  await renderPresets();
+});
 
 // === 模型调用（原独立选项窗口，已并入面板）===
 async function modelApiCall() {

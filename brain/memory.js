@@ -30,6 +30,11 @@ const FORGET_K = -0.5;     // 遗忘阈值系数（相对初始权重）
 const RECENT_STEP = 0.15;  // 窗口内每用一次加分（× 初始权重）
 const RECENT_CAP = 0.6;    // 近期加分封顶
 const BIAS_CAP = 0.2;      // 白/灰名单召回加权 ±20% 封顶
+// 可调公式参数（宿主面板可改，落 state.formula；常量保留为默认值与兼容导出）
+const DEFAULT_FORMULA = {
+  decayCap: DECAY_CAP, forgetK: FORGET_K,
+  recentStep: RECENT_STEP, recentCap: RECENT_CAP, biasCap: BIAS_CAP,
+};
 const DREAM_TTL = DAY;     // 梦境缓存 TTL：昨天做梦、今天还记得、明天全忘
 const RECOVER_MAX = 2;     // 单条记忆最多被梦境追回次数（历史记账用，梦境选材已改完全随机）
 const JOURNAL_BASE_P = 0.25;   // 日记触发基础概率（无心理活动时）
@@ -106,12 +111,38 @@ function scoreStrength(text) {
   return 'chat';
 }
 
+/** ISO 周档键：2026-11-22（周日）→ 2026-W47，用于二级库按周分档 */
+function weekKey(at) {
+  const d = new Date(at);
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - dayNum); // 取本周四，保证跨年周归属正确
+  const y = t.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(y, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7;
+  const week1Mon = new Date(jan4);
+  week1Mon.setUTCDate(jan4.getUTCDate() - jan4Day + 1);
+  const w = 1 + Math.round((t - week1Mon) / (7 * 86400000));
+  return y + '-W' + String(w).padStart(2, '0');
+}
+
+const INDEX_KINDS = {
+  dream: '梦境', diary: '日记', forgetting: '遗忘层',
+  active: '筛选记忆', mental: '心理活动', 会话: '会话',
+};
+
 class Memory {
   constructor(opts = {}) {
     this.dir = opts.dir || path.join(process.cwd(), 'memory-data');
     this.eventDir = path.join(this.dir, 'events');
     this.diaryDir = opts.diaryDir || path.join(path.dirname(this.dir), 'diary');
     this.statePath = path.join(this.dir, 'state.json');
+    // 二级库：面向宿主检索的分类存档；总库 events/*.jsonl 保持 append-only 不变
+    // 结构：二级库/<类别>/<ISO周>.md，例如 二级库/梦境/2026-W47.md
+    this.indexDir = opts.indexDir || path.join(path.dirname(this.dir), '二级库');
+    this.indexKinds = INDEX_KINDS;
+    this.indexFile = (kind, at) =>
+      path.join(this.indexDir, this.indexKinds[kind] || kind, weekKey(at || this.now()) + '.md');
     this._now = typeof opts.now === 'function' ? opts.now : Date.now;
     this.state = {
       version: 2,
@@ -121,9 +152,12 @@ class Memory {
       bias: { white: [], gray: [] },
       audit: [],
       packedDays: [],
+      formula: { ...DEFAULT_FORMULA },
       meta: { createdAt: this._now() },
     };
     this.load();
+    this._initIndex();
+    this.syncIndex();
   }
 
   now() { return this._now(); }
@@ -142,6 +176,7 @@ class Memory {
           forgetting: Array.isArray(saved.forgetting) ? saved.forgetting : [],
           audit: Array.isArray(saved.audit) ? saved.audit : [],
           packedDays: Array.isArray(saved.packedDays) ? saved.packedDays : [],
+          formula: { ...DEFAULT_FORMULA, ...(saved.formula || {}) },
         };
       }
       this._migrate();
@@ -207,6 +242,296 @@ class Memory {
     } catch (e) {
       console.error('[memory] 状态保存失败:', e.message);
     }
+    this.syncIndexSnapshot();
+  }
+
+  // === 二级库（面向宿主检索的分类存档，统一 Markdown；总库 events/* 不动）===
+  _stamp(at) {
+    const d = new Date(at || this.now());
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+      + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  _indexHead(kind, at) {
+    const wk = weekKey(at || this.now());
+    const heads = {
+      dream: '# 梦境 · ' + wk + '\n\n> 每次做梦随机抽中的记忆。按时间顺序追加。\n',
+      diary: '# 日记 · ' + wk + '\n\n> 私密日记正文与当时的心理活动。按时间顺序追加。\n',
+      mental: '# 心理活动 · ' + wk + '\n\n> 每次计算出的心情（valence / label / sign）。按时间顺序追加。\n',
+      会话: '# 会话 · ' + wk + '\n\n> 宿主与桌宠的完整对话（双方），按周归档，块内含日期。\n',
+    };
+    return heads[kind] || ('# ' + (this.indexKinds[kind] || kind) + ' · ' + wk + '\n');
+  }
+
+  _initIndex() {
+    try {
+      fs.mkdirSync(this.indexDir, { recursive: true });
+      for (const name of Object.values(this.indexKinds)) {
+        fs.mkdirSync(path.join(this.indexDir, name), { recursive: true });
+      }
+      this._migrateFlatIndex();
+      this._migrateConvDir();
+      const now = this.now();
+      for (const kind of ['dream', 'diary', 'mental', '会话']) {
+        const f = this.indexFile(kind, now);
+        if (!fs.existsSync(f)) fs.writeFileSync(f, this._indexHead(kind, now), 'utf8');
+      }
+    } catch (e) { console.error('[memory] 二级库初始化失败:', e.message); }
+  }
+
+  // 旧版平铺 二级库/<类别>.md → 二级库/<类别>/<周>.md（按块内日期分流，历史不丢）
+  _migrateFlatIndex() {
+    try {
+      for (const [kind, name] of Object.entries(this.indexKinds)) {
+        const oldFile = path.join(this.indexDir, name + '.md');
+        if (!fs.existsSync(oldFile)) continue;
+        const txt = fs.readFileSync(oldFile, 'utf8');
+        if (kind === 'active' || kind === 'forgetting') { fs.unlinkSync(oldFile); continue; }
+        const parts = txt.split(/^## /m);
+        const head = parts.shift() || '';
+        const buckets = new Map();
+        for (const p of parts) {
+          if (!p.trim()) continue;
+          const m = p.match(/^(\d{4})-(\d{2})-(\d{2})/);
+          const at = m ? Date.parse(m[0] + 'T12:00:00') : this.now();
+          const wk = weekKey(at);
+          if (!buckets.has(wk)) buckets.set(wk, []);
+          buckets.get(wk).push('## ' + p.trimEnd());
+        }
+        for (const [wk, blocks] of buckets) {
+          const f = path.join(this.indexDir, name, wk + '.md');
+          const base = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trimEnd()
+            : (head.trim() ? head.trimEnd() : this._indexHead(kind, Date.parse(wk.slice(0, 4) + '-01-01T12:00:00')).trimEnd());
+          fs.writeFileSync(f, base + '\n\n' + blocks.join('\n\n') + '\n', 'utf8');
+        }
+        fs.unlinkSync(oldFile);
+      }
+    } catch (e) { console.error('[memory] 二级库迁移失败:', e.message); }
+  }
+
+  // 旧版 会话/YYYY-MM-DD.md → 二级库/会话/<周>.md
+  _migrateConvDir() {
+    try {
+      const oldDir = path.join(path.dirname(this.dir), '会话');
+      if (!fs.existsSync(oldDir)) return;
+      for (const f of fs.readdirSync(oldDir).filter((x) => /^\d{4}-\d{2}-\d{2}\.md$/.test(x))) {
+        const day = f.replace(/\.md$/, '');
+        const at = Date.parse(day + 'T12:00:00');
+        const txt = fs.readFileSync(path.join(oldDir, f), 'utf8');
+        const body = txt.replace(/^# .*\n/, '').replace(/^> .*\n?/gm, '')
+          .replace(/^## (\d{2}:\d{2}:\d{2})/gm, '## ' + day + ' $1').trim();
+        const target = this.indexFile('会话', at);
+        const head = fs.existsSync(target) ? '' : this._indexHead('会话', at);
+        fs.appendFileSync(target, '\n' + head + body + '\n', 'utf8');
+        fs.unlinkSync(path.join(oldDir, f));
+      }
+      try { fs.rmdirSync(oldDir); } catch {}
+    } catch (e) { console.error('[memory] 会话档案迁移失败:', e.message); }
+  }
+
+  _appendMd(kind, at, block) {
+    try {
+      const f = this.indexFile(kind, at);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      if (!fs.existsSync(f)) fs.writeFileSync(f, this._indexHead(kind, at), 'utf8');
+      fs.appendFileSync(f, '\n' + block + '\n', 'utf8');
+    } catch (e) { console.error('[memory] 二级库追加失败:', e.message); }
+  }
+
+  _readAllMd(kind) {
+    try {
+      const dir = path.join(this.indexDir, this.indexKinds[kind] || kind);
+      return fs.readdirSync(dir).filter((f) => /\.md$/.test(f)).sort()
+        .map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    } catch { return ''; }
+  }
+
+  _writeMd(kind, at, head, rows) {
+    try {
+      const f = this.indexFile(kind, at);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, head + '\n' + rows.join('\n') + (rows.length ? '\n' : ''), 'utf8');
+    } catch (e) { console.error('[memory] 二级库写入失败:', e.message); }
+  }
+
+  // 快照型：筛选记忆 / 遗忘层全量重写为 md 表格，与 state 保持一致
+  syncIndexSnapshot() {
+    try {
+      const now = this.now();
+      const headOf = (title, desc, n) =>
+        '# ' + title + '\n\n> ' + desc + '\n>\n> 共 ' + n + ' 条 · 自动刷新于 ' + this._stamp(now) + '\n';
+      const cols = '| 时间 | 编号 | 类型 | 来源 | 权重 | 固定 | 内容 |\n|---|---|---|---|---|---|---|';
+      const row = (e) => {
+        const w = Number(this.weightOf(e, now).weight.toFixed(3));
+        const cell = (s) => String(s == null ? '' : s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+        return '| ' + this._stamp(e.at) + ' | ' + cell(e.id) + ' | ' + cell(e.kind) + ' | '
+          + cell(e.source) + ' | ' + w + ' | ' + (e.pin ? '是' : '否') + ' | ' + cell(e.text) + ' |';
+      };
+      const a = this.state.active, f = this.state.forgetting;
+      this._writeMd('active', now,
+        headOf('筛选记忆 · ' + weekKey(now), '经过权重筛选、参与日常检索的记忆。此文件随记忆状态自动刷新。', a.length) + '\n' + cols,
+        a.map(row));
+      this._writeMd('forgetting', now,
+        headOf('遗忘层 · ' + weekKey(now), '已判定遗忘、不参与常规检索的记忆。此文件随记忆状态自动刷新。', f.length) + '\n' + cols,
+        f.map(row));
+    } catch (e) { console.error('[memory] 二级库快照同步失败:', e.message); }
+  }
+
+  // 一次性重建：事件型文件从总库回填，保证与历史一致（追加型，运行期记录不覆盖）
+  syncIndex() {
+    this._initIndex();
+    this.syncIndexSnapshot();
+    // 回填只做一次；运行期 logDiary/logMental 已实时追加，重复回填会造成同刻多篇重复
+    const flag = path.join(this.indexDir, '.backfilled');
+    if (fs.existsSync(flag)) return;
+    try {
+      const days = fs.readdirSync(this.eventDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort();
+      const existing = {
+        diary: this._readAllMd('diary'),
+        mental: this._readAllMd('mental'),
+      };
+      for (const f of days) {
+        for (const evt of this.readEvents(f.replace(/\.jsonl$/, ''))) {
+          if (!evt || evt.source !== 'journal') continue;
+          const m = evt.meta && evt.meta.mental;
+          // 用「整块内容」做去重键：同一时刻写多篇也不会被误判为重复
+          const dBlock = this._diaryMd(evt, evt.meta).trim();
+          if (existing.diary.indexOf(dBlock) < 0) {
+            this._appendMd('diary', evt.at, dBlock);
+            existing.diary += '\n' + dBlock;
+          }
+          if (m) {
+            const mBlock = this._mentalMd(evt.at, m, '日记').trim();
+            if (existing.mental.indexOf(mBlock) < 0) {
+              this._appendMd('mental', evt.at, mBlock);
+              existing.mental += '\n' + mBlock;
+            }
+          }
+        }
+      }
+      try { fs.writeFileSync(flag, this._stamp(this.now()), 'utf8'); } catch {}
+    } catch (e) { console.error('[memory] 二级库回填失败:', e.message); }
+  }
+
+  _diaryMd(evt, meta) {
+    const meta2 = meta || {};
+    const t = meta2.trigger === 'host' ? '宿主要求' : ('概率 ' + (meta2.probability || 0));
+    const m = meta2.mental;
+    const mood = m ? (m.label || '') + '（valence ' + (m.valence || 0) + '）' : '未记录';
+    const text = String(evt.text || '').replace(/\n/g, '\n\n');
+    return '## ' + this._stamp(evt.at) + '\n\n- 触发：' + t + '\n- 心情：' + mood + '\n\n' + text;
+  }
+
+  _mentalMd(at, m, source) {
+    const sign = Number(m.sign) || 0;
+    const arrow = sign > 0 ? '↑' : (sign < 0 ? '↓' : '—');
+    const kindName = { self: '她自己说的', directed: '冲她来的', empathy: '主人的情绪（感染）', topic: '只是话题' }[m.kind] || '';
+    let out = '## ' + this._stamp(at) + '\n\n- 心情：**' + (m.label || '') + '** ' + arrow
+      + '\n- valence：' + (Number(m.valence) || 0).toFixed(2)
+      + '　唤醒：' + (Number(m.arousal) || 0).toFixed(2)
+      + '　强度：' + (Number(m.intensity) || 0).toFixed(2)
+      + '\n- 归属：' + (kindName || source || m.source || '');
+    if (m.cause) out += '\n- 起因：' + String(m.cause).replace(/\n/g, ' ');
+    if (m.note) out += '\n- 念头：' + m.note;
+    if (m.expressed) out += '\n- 表达：说出口了' + (m.expression ? '（' + m.expression + '）' : '');
+    return out;
+  }
+
+  logDream(entry) {
+    if (!entry) return;
+    const at = this.now();
+    const src = entry.kind ? (entry.kind + ' / ' + (entry.source || '')) : (entry.source || '');
+    this._appendMd('dream', at,
+      '## ' + this._stamp(at) + '\n\n- 来源：' + src + '\n- 编号：' + (entry.id || '')
+      + '\n\n> ' + String(entry.text || '').replace(/\n/g, ' '));
+  }
+
+  // 心理活动独立记录（节流：同一心情不重复记，避免噪声刷屏）
+  logMental(mental, source = '') {
+    if (!mental) return;
+    const v = Number(mental.valence) || 0;
+    const sign = Number(mental.sign) || 0;
+    const label = String(mental.label || '');
+    // 去重键带上归属与念头：话题型心情不变但"念头"不同，也要留痕
+    const key = label + '|' + v.toFixed(2) + '|' + sign + '|' + (mental.kind || '') + '|' + (mental.note || '');
+    if (this._lastMentalKey === key) return;
+    this._lastMentalKey = key;
+    this._appendMd('mental', this.now(), this._mentalMd(this.now(), mental, source || mental.source || ''));
+  }
+
+  logDiary(evt, mental, decision) {
+    this._appendMd('diary', evt.at, this._diaryMd(evt, {
+      trigger: (decision && decision.reason) || '',
+      probability: (decision && decision.p) || 0,
+      mental,
+    }));
+    if (mental) this.logMental(mental, '日记');
+  }
+
+  // === 对话档案：完整双方对话进总库（带 dialogue 标签，不进活跃层），并在二级库/会话按周留可读副本 ===
+  recordDialogue(userText, replyText, petName = '小鱼') {
+    const u = String(userText || '').trim();
+    const a = String(replyText || '').trim();
+    if (!u && !a) return null;
+    const at = this.now();
+    const words = tokenize(u + ' ' + a).slice(0, 16);
+    const evt = {
+      id: 'e' + (++this.state.seq), at, day: dayKey(at),
+      kind: 'dialogue', source: 'chat',
+      text: (u ? '主人：' + u : '') + (u && a ? '\n' : '') + (a ? String(petName || '小鱼') + '：' + a : ''),
+      tags: ['对话', 'dialogue'].concat(words.filter((t) => t !== '对话')).slice(0, 16),
+      entities: [], topics: [],
+      initWeight: 0.4, halfLife: 168,
+      meta: { dialogue: true, verified: false, user: u, reply: a },
+    };
+    try {
+      fs.mkdirSync(this.eventDir, { recursive: true });
+      fs.appendFileSync(this.eventFile(evt.day), JSON.stringify(evt) + '\n');
+      this.save(); // 持久化 seq；快照型二级库顺带刷新
+    } catch (e) { console.error('[memory] 对话入总库失败:', e.message); return null; }
+    const clean = (s) => String(s || '').replace(/\n/g, '\n> ');
+    this._appendMd('会话', at,
+      '## ' + this._stamp(at) + '\n\n**主人**：' + clean(u) + '\n\n**' + (petName || '小鱼') + '**：' + clean(a));
+    return evt;
+  }
+
+  /** 对话专用检索：只查总库 dialogue 事件，不碰活跃层（内容未必真实，默认不参与常规 recall） */
+  recallDialogue(query, o = {}) {
+    const words = tokenize(String(query || ''));
+    const k = Math.max(1, Math.min(50, o.k || 10));
+    const out = [];
+    try {
+      const days = fs.readdirSync(this.eventDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort().reverse();
+      for (const f of days) {
+        for (const e of this.readEvents(f.replace(/\.jsonl$/, ''))) {
+          if (!e || e.kind !== 'dialogue') continue;
+          const m = e.meta || {};
+          const text = String(e.text || '') + ' ' + String(m.user || '') + ' ' + String(m.reply || '');
+          const hit = words.filter((t) => text.includes(t)).length;
+          if (words.length && !hit) continue;
+          out.push({ ...e, hit });
+        }
+      }
+    } catch (e) { console.error('[memory] 对话检索失败:', e.message); }
+    out.sort((a, b) => (b.hit - a.hit) || (b.at - a.at));
+    return out.slice(0, k);
+  }
+
+  /** 会话可读档案：按天过滤（day='all' 返回全部周档） */
+  readDialogueMd(day) {
+    const all = this._readAllMd('会话');
+    if (!day || day === 'all') return all;
+    const d = String(day).replace(/[^\d-]/g, '');
+    const blocks = all.split(/(?=^## )/m).filter((b) => b.startsWith('## ' + d + ' '));
+    return blocks.join('\n').trim();
+  }
+
+  dialogueDays() {
+    const all = this._readAllMd('会话');
+    const days = new Set();
+    for (const m of all.matchAll(/^## (\d{4}-\d{2}-\d{2}) /gm)) days.add(m[1]);
+    return [...days].sort().reverse();
   }
 
   eventFile(dateKeyStr) { return path.join(this.eventDir, dateKeyStr + '.jsonl'); }
@@ -278,20 +603,70 @@ class Memory {
     const last = Number(entry.lastUse || entry.at || now);
     const tHours = Math.max(0, (now - last) / HOUR);
     const halfLife = Math.max(0.1, Number(entry.halfLife) || 72);
-    const decay = Math.max(DECAY_CAP, (-2 * tHours) / halfLife);
+    const F = this.state.formula || DEFAULT_FORMULA;
+    const decay = Math.max(F.decayCap, (-2 * tHours) / halfLife);
     const A = clamp(1 + decay, -1, 1);
     const B = init * A;
     const recent = this._recentBonus(entry, now, halfLife, init);
     const weight = B + recent + hostBoost;
-    const forgotten = B + recent < FORGET_K * init; // 硬加权不参与判定
+    const forgotten = B + recent < F.forgetK * init; // 硬加权不参与判定
     return { A, B, recent, weight, forgotten };
   }
 
   _recentBonus(entry, now, halfLife, init) {
+    const F = this.state.formula || DEFAULT_FORMULA;
     const uses = Array.isArray(entry.uses) ? entry.uses : [];
     const winStart = now - halfLife * HOUR;
     const count = uses.filter((t) => t > winStart).length; // 窗口外自动过期清零
-    return Math.min(RECENT_CAP, count * RECENT_STEP) * init;
+    return Math.min(F.recentCap, count * F.recentStep) * init;
+  }
+
+  /** 宿主可调公式：读 / 预览影响 / 应用（应用留审计） */
+  getFormula() { return { ...(this.state.formula || DEFAULT_FORMULA) }; }
+
+  formulaPreview(patch = {}) {
+    const old = this.getFormula();
+    const next = { ...old };
+    for (const k of Object.keys(next)) {
+      if (patch[k] == null || patch[k] === '') continue;
+      const v = Number(patch[k]);
+      if (!Number.isFinite(v)) continue;
+      next[k] = k === 'decayCap' ? clamp(v, -5, 0)
+        : k === 'forgetK' ? clamp(v, -3, 1.5)
+        : k === 'recentCap' ? clamp(v, 0, 5)
+        : clamp(v, 0, 2);
+    }
+    const now = this.now();
+    const calc = (F) => {
+      const w = (e) => {
+        if (e.pin) return false;
+        const init = Number(e.initWeight) || 0.5;
+        const last = Number(e.lastUse || e.at || now);
+        const hl = Math.max(0.1, Number(e.halfLife) || 72);
+        const B = init * clamp(1 + Math.max(F.decayCap, (-2 * Math.max(0, now - last) / HOUR) / hl), -1, 1);
+        const uses = Array.isArray(e.uses) ? e.uses : [];
+        const recent = Math.min(F.recentCap, uses.filter((t) => t > now - hl * HOUR).length * F.recentStep) * init;
+        return B + recent < F.forgetK * init;
+      };
+      return {
+        activeForgotten: this.state.active.filter(w).length,
+        forgettingSaved: this.state.forgetting.filter((e) => !w(e)).length,
+      };
+    };
+    return { old, next, before: calc(old), after: calc(next) };
+  }
+
+  setFormula(patch = {}, reason = '') {
+    const p = this.formulaPreview(patch);
+    this.state.formula = p.next;
+    this.state.audit.push({
+      at: this.now(), type: 'formula', id: '-',
+      text: '公式 ' + JSON.stringify(p.old) + ' → ' + JSON.stringify(p.next),
+      by: 'host', reason: String(reason || '宿主调整权重公式'),
+    });
+    if (this.state.audit.length > 500) this.state.audit = this.state.audit.slice(-500);
+    this.save();
+    return this.getFormula();
   }
 
   // === 白 / 灰标签（双向偏好通道，只在召回加权，不进公式）===
@@ -327,10 +702,11 @@ class Memory {
       if (b.ttl && now - b.at > b.ttl * HOUR) return false; // 灰名单 TTL 到期失效
       return tags.includes(b.tag) || (b.tag.length >= 2 && text.includes(b.tag));
     });
+    const cap = (this.state.formula || DEFAULT_FORMULA).biasCap;
     let bias = 0;
-    if (hit(this.state.bias.white)) bias += BIAS_CAP;
-    if (hit(this.state.bias.gray)) bias -= BIAS_CAP;
-    return clamp(bias, -BIAS_CAP, BIAS_CAP);
+    if (hit(this.state.bias.white)) bias += cap;
+    if (hit(this.state.bias.gray)) bias -= cap;
+    return clamp(bias, -cap, cap);
   }
 
   // === 活跃层维护 ===
@@ -446,6 +822,8 @@ class Memory {
     let added = 0;
     const now = this.now();
     for (const evt of evts) {
+      // 对话档案只进总库 + 会话可读性副本，不进活跃/遗忘层（内容未必真实，不参与常规检索）
+      if (evt && (evt.kind === 'dialogue' || (evt.meta && evt.meta.dialogue))) continue;
       const key = this._mergeKey(evt);
       const exists = this.state.active.find((x) => this._mergeKey(x) === key) || this.state.forgetting.find((x) => this._mergeKey(x) === key);
       if (exists) continue;
@@ -641,6 +1019,7 @@ class Memory {
       this.state.active.push(picked);
       this.save();
     }
+    this.logDream(picked);
     return picked;
   }
 
@@ -684,7 +1063,10 @@ class Memory {
         probability: decision.p,
       },
     });
-    if (evt) this._appendDiaryFile(evt, mental, decision);
+    if (evt) {
+      this._appendDiaryFile(evt, mental, decision);
+      this.logDiary(evt, mental, decision);
+    }
     return { written: Boolean(evt), ...decision, event: evt };
   }
 
@@ -751,6 +1133,110 @@ class Memory {
       return Array.from(m.entries()).map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n);
     };
     return { entities: count('entities'), topics: count('topics'), kinds: count('kind') };
+  }
+
+  /** 总库全量视图：按天读 events/*.jsonl，可按 kind / 关键词过滤，不做任何检索/衰减 */
+  /**
+   * 二级库视图：把某个分类的周档 md 解析成行，供宿主在面板里查看
+   * 日记 / 心理活动 这类"只在二级库有、总库里没有全量"的内容走这里。
+   */
+  listIndexView(kind, { q = '', limit = 400 } = {}) {
+    const dir = path.join(this.indexDir, this.indexKinds[kind] || kind);
+    const rows = [];
+    try {
+      if (!fs.existsSync(dir)) return rows;
+      const files = fs.readdirSync(dir).filter((f) => /^\d{4}-W\d{2}\.md$/.test(f)).sort().reverse();
+      for (const f of files) {
+        const parts = fs.readFileSync(path.join(dir, f), 'utf8').split(/^## /m).slice(1);
+        for (const p of parts) {
+          const nl = p.indexOf('\n');
+          const title = (nl < 0 ? p : p.slice(0, nl)).trim();
+          if (!/^\d{4}-\d{2}-\d{2}/.test(title)) continue;
+          const at = new Date(title.replace(' ', 'T') + ':00').getTime();
+          if (!Number.isFinite(at)) continue;
+          const body = (nl < 0 ? '' : p.slice(nl + 1)).trim();
+          rows.push({
+            id: 'idx-' + kind + '-' + at,
+            at,
+            kind: kind === 'diary' ? 'journal' : (kind === 'mental' ? 'mental' : kind),
+            source: kind,
+            layer: 'index',
+            week: f.replace(/\.md$/, ''),
+            text: body,
+            weight: 0,
+          });
+        }
+      }
+    } catch (e) { console.error('[memory] 二级库视图读取失败:', e.message); }
+    let out = rows.sort((a, b) => b.at - a.at);
+    const kw = String(q || '').trim();
+    if (kw) out = out.filter((r) => String(r.text || '').includes(kw));
+    return out.slice(0, limit);
+  }
+
+  listTotal({ kind = '', q = '', limit = 1000 } = {}) {
+    const out = [];
+    try {
+      const days = fs.readdirSync(this.eventDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort().reverse();
+      for (const f of days) {
+        for (const e of this.readEvents(f.replace(/\.jsonl$/, ''))) {
+          if (kind && e.kind !== kind) continue;
+          if (q) {
+            const s = String(e.text || '');
+            const m = e.meta || {};
+            if (!s.includes(q) && !String(m.user || '').includes(q) && !String(m.reply || '').includes(q)) continue;
+          }
+          out.push({
+            id: e.id, at: e.at, day: e.day, kind: e.kind, source: e.source, text: e.text,
+            tags: e.tags || [], entities: e.entities || [], topics: e.topics || [],
+            initWeight: Number(e.initWeight) || 0, halfLife: e.halfLife || 0,
+            dialogue: Boolean(e.meta && e.meta.dialogue),
+            layer: 'total',
+          });
+        }
+      }
+    } catch (err) { console.error('[memory] 总库读取失败:', err.message); }
+    out.sort((a, b) => b.at - a.at);
+    return out.slice(0, Math.max(1, Math.min(5000, limit)));
+  }
+
+  /** 手动召回：遗忘层 → 活跃层，重置衰减计时；不限次数，但强制留审计 */
+  recover(id, { by = 'host', reason = '' } = {}) {
+    const i = this.state.forgetting.findIndex((e) => e.id === id);
+    if (i < 0) return null;
+    const e = this.state.forgetting[i];
+    this.state.forgetting.splice(i, 1);
+    e.recoverCount = (e.recoverCount || 0) + 1;
+    e.uses = Array.isArray(e.uses) ? e.uses : [];
+    e.lastUse = this.now(); // 重置衰减：刚被召回视为"刚用过"
+    this.state.active.push(e);
+    this.state.audit.push({
+      at: this.now(), type: 'recover', id,
+      text: String(e.text).slice(0, 60), by,
+      reason: String(reason || '宿主手动召回'),
+    });
+    if (this.state.audit.length > 500) this.state.audit = this.state.audit.slice(-500);
+    this.save();
+    return e;
+  }
+
+  /** 单条权重调整：改初始权重 / 半衰期 / 硬加权，留审计 */
+  setWeight(id, { initWeight, halfLife, hostBoost } = {}) {
+    const e = this.state.active.find((x) => x.id === id) || this.state.forgetting.find((x) => x.id === id);
+    if (!e) return null;
+    const before = { initWeight: e.initWeight, halfLife: e.halfLife, hostBoost: e.hostBoost || 0 };
+    if (initWeight != null && Number.isFinite(Number(initWeight))) e.initWeight = clamp(Number(initWeight), 0.05, 10);
+    if (halfLife != null && Number.isFinite(Number(halfLife))) e.halfLife = clamp(Number(halfLife), 1, 8760);
+    if (hostBoost != null && Number.isFinite(Number(hostBoost))) e.hostBoost = clamp(Number(hostBoost), -2, 2);
+    this.state.audit.push({
+      at: this.now(), type: 'weight', id,
+      text: String(e.text).slice(0, 60) + ' | ' + JSON.stringify(before) + ' → '
+        + JSON.stringify({ initWeight: e.initWeight, halfLife: e.halfLife, hostBoost: e.hostBoost || 0 }),
+      by: 'host', reason: '宿主手动调整单条权重',
+    });
+    if (this.state.audit.length > 500) this.state.audit = this.state.audit.slice(-500);
+    this.save();
+    return e;
   }
 
   /** 销账/删除：留痕且返回痕迹（禁止静默销账，8.4-②） */
