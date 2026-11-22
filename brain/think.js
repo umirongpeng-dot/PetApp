@@ -137,6 +137,14 @@ class Mind {
     return wl.some((x) => (typeof x === 'string' ? ENTERTAIN_SKILLS.includes(x) : ENTERTAIN_SKILLS.includes(x && x.id)));
   }
 
+  /** 把数值转成语义标签：只把"结论"喂给模型，不喂阈值与原始数值（见提示词契约清单） */
+  static _boredomLabel(v) {
+    return v >= 0.6 ? '很无聊，想找主人' : v >= 0.35 ? '有点无聊，想找点事' : '不无聊';
+  }
+  static _energyLabel(v) {
+    return v < 0.3 ? '精力偏低' : v < 0.6 ? '精力一般' : '精力充沛';
+  }
+
   /** 模型提示词：只做选择题，输出枚举 JSON */
   buildPrompt(b) {
     const skills = (this.getScheduler() ? this.getScheduler().skills : [])
@@ -146,16 +154,20 @@ class Mind {
       : '（无）';
     const hh = new Date(b.now);
     const time = String(hh.getHours()).padStart(2, '0') + ':' + String(hh.getMinutes()).padStart(2, '0');
+    // 颗粒度纪律（见 文档/提示词契约清单.md）：只写会改变 verdict 的决策信息。
+    // 不写阈值 / 数值 / 公式 / 结构：boredom.t1/t2、valence 数值、thetaVal、迟滞等
+    // 都是代码在模型之前已算完并过滤好的东西；写进来只会诱发模型越权重判或伪依赖。
+    // 只给"结论"：现在是什么作息段、心情标签是什么、素材是什么。
     return [
       '你要替桌面宠物决定「现在要不要开口」。只输出一个 JSON 对象，不要多余文字。',
       '当前：' + time + '，作息段=' + (b.schedule.segment ? b.schedule.segment.name : '未知') +
         (b.schedule.busy ? '（忙碌）' : ''),
-      '状态：精力=' + b.energy.value.toFixed(2) + '，无聊=' + b.boredom.value.toFixed(2) +
-        '（想找事线' + b.params.t1.toFixed(2) + '，想找人线' + b.params.t2.toFixed(2) + '）',
-      '心情：' + b.mental.label + '（valence=' + b.mental.valence.toFixed(2) + '）',
-      '相关记忆：\n' + mats,
+      '状态：' + Mind._boredomLabel(b.boredom.value) + '；' + Mind._energyLabel(b.energy.value),
+      '心情：' + b.mental.label,
+      '相关记忆（已按相关度排序，仅供参考，不可当作既成事实声称）：\n' + mats,
       '可选技能：' + (skills || 'chat'),
       'speak 只能取：0=不说，1=自言自语，2=对主人说。skill 取上面某个 id。',
+      'reason 只能取：reply（回应主人）、seek（主动找主人）、self（自语）。',
       'line 必须是一句话（10–20字），符合心情，不能只写一个词，不要解释自己。',
       '输出示例：{"speak":2,"skill":"chat","reason":"seek","line":"忙完了吗，我有点无聊。"}',
     ].join('\n');
