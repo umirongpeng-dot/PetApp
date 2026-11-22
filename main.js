@@ -432,6 +432,25 @@ async function llmChat(messages) {
   }
 }
 
+/** 用模型生成日记正文：人格底色 + 当天记忆素材 + 心境；失败返回 null 让调用方降级模板 */
+async function generateDiaryText(mental, dayStr) {
+  const label = (mental && mental.label) || '平静';
+  const rows = (memory && memory.state.active) || [];
+  const facts = rows.filter((e) => e.day === dayStr && e.source !== 'journal' && !e.pin)
+    .slice(0, 8).map((e) => '- ' + String(e.text || '').slice(0, 60));
+  const sys = '你是桌宠小鱼，在写只有自己能看见的私密日记。用第一人称、两三句、口语化中文写下今天的感受。只输出正文，不要标题、引号或「日记」二字。';
+  const user = (personaLine() ? '我的性格底色：' + personaLine() + '\n' : '') +
+    '今天的心情：' + label + '\n今天发生的事：\n' + (facts.join('\n') || '（没什么特别的事）') + '\n请写下今天的日记：';
+  const raw = await llmChat([
+    { role: 'system', content: sys },
+    { role: 'user', content: user },
+  ]);
+  if (!raw) return null;
+  const clean = String(raw).replace(/^["'「【]|[」】"']$/g, '')
+    .split('\n').map((s) => s.trim()).filter(Boolean).join(' ').slice(0, 200);
+  return clean || null;
+}
+
 // === 人格档案（思维库，生成一次固化，运行期只读）===
 let persona = new Persona();
 function loadPersona() {
@@ -649,13 +668,18 @@ function mindDayRoll() {
     mindState.lastRollDay = today;
     saveMindState();
     // DMN 日结：日记按概率触发（非必然），心理活动参与概率与内容权重
-    try {
-      const mental = (mind && config.mind && config.mind.enabled)
-        ? affect.mentalFrom(memory, Date.now()) : null;
-      const text = '【日记】今天的心情是' + ((mental && mental.label) || '平静') + '。';
-      const jr = memory.journalWrite({ text, mental });
-      if (jr.written) console.log('[mind] 日结：写下日记（概率 ' + jr.p + '）');
-    } catch (e) { console.error('[mind] 日记触发失败:', e.message); }
+    // 生成走模型（单次调用，搭在日结上）；失败降级模板，异步不阻塞日结主流程
+    (async () => {
+      try {
+        const mental = (mind && config.mind && config.mind.enabled)
+          ? affect.mentalFrom(memory, Date.now()) : null;
+        const label = (mental && mental.label) || '平静';
+        const generated = await generateDiaryText(mental, today);
+        const text = '【日记】' + (generated || ('今天的心情是' + label + '。'));
+        const jr = memory.journalWrite({ text, mental });
+        if (jr.written) console.log('[mind] 日结：写下日记（概率 ' + jr.p + '，' + (generated ? '模型生成' : '模板降级') + '）');
+      } catch (e) { console.error('[mind] 日记触发失败:', e.message); }
+    })();
     if (r.revised.length || r.manual.length) {
       savePersona();
       console.log('[mind] 日结：替换 ' + r.revised.length + ' 项，待人工 ' + r.manual.length + ' 项');
@@ -1016,11 +1040,15 @@ function startHttpServer(port, attempt = 0) {
         return json(200, { ok: true, recalled: e ? { id: e.id, text: e.text } : null });
       }
       if (action === 'journal') {
-        // 宿主要求写日记 → force 必写；text 可指定，缺省用心情模板
+        // 宿主要求写日记 → force 必写；显式 text 优先，否则模型生成，失败降级模板
         const mental = (mind && config.mind && config.mind.enabled)
           ? affect.mentalFrom(memory, Date.now()) : null;
-        const text = String(data.text || '').trim() ||
-          ('【日记】今天的心情是' + ((mental && mental.label) || '平静') + '。');
+        const label = (mental && mental.label) || '平静';
+        let text = String(data.text || '').trim();
+        if (!text) {
+          const generated = await generateDiaryText(mental, dayKey(Date.now()));
+          text = '【日记】' + (generated || ('今天的心情是' + label + '。'));
+        }
         const r = memory.journalWrite({ text, mental, force: true });
         return json(200, { ok: Boolean(r.written), result: r });
       }
