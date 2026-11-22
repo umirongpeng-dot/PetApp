@@ -648,6 +648,14 @@ function mindDayRoll() {
     });
     mindState.lastRollDay = today;
     saveMindState();
+    // DMN 日结：日记按概率触发（非必然），心理活动参与概率与内容权重
+    try {
+      const mental = (mind && config.mind && config.mind.enabled)
+        ? affect.mentalFrom(memory, Date.now()) : null;
+      const text = '【日记】今天的心情是' + ((mental && mental.label) || '平静') + '。';
+      const jr = memory.journalWrite({ text, mental });
+      if (jr.written) console.log('[mind] 日结：写下日记（概率 ' + jr.p + '）');
+    } catch (e) { console.error('[mind] 日记触发失败:', e.message); }
     if (r.revised.length || r.manual.length) {
       savePersona();
       console.log('[mind] 日结：替换 ' + r.revised.length + ' 项，待人工 ' + r.manual.length + ' 项');
@@ -1006,6 +1014,15 @@ function startHttpServer(port, attempt = 0) {
       if (action === 'dream') {
         const e = memory.dreamRecall();
         return json(200, { ok: true, recalled: e ? { id: e.id, text: e.text } : null });
+      }
+      if (action === 'journal') {
+        // 宿主要求写日记 → force 必写；text 可指定，缺省用心情模板
+        const mental = (mind && config.mind && config.mind.enabled)
+          ? affect.mentalFrom(memory, Date.now()) : null;
+        const text = String(data.text || '').trim() ||
+          ('【日记】今天的心情是' + ((mental && mental.label) || '平静') + '。');
+        const r = memory.journalWrite({ text, mental, force: true });
+        return json(200, { ok: Boolean(r.written), result: r });
       }
       if (action === 'label') return json(200, { ok: true, result: memory.setLabels(String(data.id || ''), { entities: data.entities, topics: data.topics }) });
       if (action === 'tags') return json(200, { ok: true, tags: memory.tags({ layer: data.layer === 'forgetting' ? 'forgetting' : 'active' }) });

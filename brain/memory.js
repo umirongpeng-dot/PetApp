@@ -31,7 +31,9 @@ const RECENT_STEP = 0.15;  // 窗口内每用一次加分（× 初始权重）
 const RECENT_CAP = 0.6;    // 近期加分封顶
 const BIAS_CAP = 0.2;      // 白/灰名单召回加权 ±20% 封顶
 const DREAM_TTL = DAY;     // 梦境缓存 TTL：昨天做梦、今天还记得、明天全忘
-const RECOVER_MAX = 2;     // 单条记忆最多被梦境追回次数
+const RECOVER_MAX = 2;     // 单条记忆最多被梦境追回次数（历史记账用，梦境选材已改完全随机）
+const JOURNAL_BASE_P = 0.25;   // 日记触发基础概率（无心理活动时）
+const JOURNAL_MOOD_GAIN = 0.5; // 心理活动 |valence| 每点提升的触发概率
 const ACTIVE_MAX = 900;    // 活跃层上限，超出按权重淘汰
 const FORGET_MAX = 600;    // 遗忘层上限
 
@@ -373,6 +375,11 @@ class Memory {
       hit.count = (hit.count || 1) + 1;
       hit.lastUse = evt.at;
       hit.initWeight = Math.min(hit.initWeight * 1.08, 3.0); // 重复出现略增强重要性（饱和）
+      // 日记同日合并：刷新心理活动与触发信息，避免情绪变化被吞掉
+      if (evt.source === 'journal' && evt.meta) {
+        hit.meta = evt.meta;
+        hit.initWeight = Math.max(hit.initWeight, evt.initWeight);
+      }
       this.save();
       return;
     }
@@ -611,24 +618,72 @@ class Memory {
   }
 
   /**
-   * 梦境 = 唯一复活通道（8.4-④ / 8.7）。
-   * 追回概率随遗忘深度递减；每条最多追回 RECOVER_MAX 次。
+   * 梦境取材：从遗忘层 + 活跃层（筛选层）合并池里完全随机抽一条（2026-11-22 改）。
+   * 不再按遗忘深度递减概率、不再受 RECOVER_MAX 次数门槛限制；纯 uniform 抽取。
+   * 排除：pin 条目、梦境产物本身、日记（source=journal，隐私隔离 8.6-4）。
+   * 抽中遗忘层条目仍按"唯一复活通道"移回活跃层并重置衰减；抽中活跃层条目原位返回。
    */
-  dreamRecall({ rng = Math.random, base = 0.14 } = {}) {
+  dreamRecall({ rng = Math.random } = {}) {
     const now = this.now();
-    const cands = this.state.forgetting.filter((e) => (e.recoverCount || 0) < RECOVER_MAX && !e.pin);
+    const usable = (e) => !e.pin && e.kind !== 'dream' && e.source !== 'journal';
+    const forget = this.state.forgetting.filter(usable);
+    const active = this.state.active.filter(usable);
+    const cands = forget.concat(active);
     if (!cands.length) return null;
     const picked = cands[Math.floor(rng() * cands.length)];
-    const ageDays = Math.max(0, (now - (picked.lastUse || picked.at)) / DAY);
-    const p = base * Math.exp(-ageDays / 7) * (1 - (picked.recoverCount || 0) / RECOVER_MAX);
-    if (rng() > p) return null;
-    picked.recoverCount = (picked.recoverCount || 0) + 1;
-    picked.lastUse = now; // 追回后重置衰减计时
-    picked.uses = [];
-    this.state.forgetting = this.state.forgetting.filter((e) => e.id !== picked.id);
-    this.state.active.push(picked);
-    this.save();
+    const fromForget = this.state.forgetting.some((e) => e.id === picked.id);
+    if (fromForget) {
+      picked.recoverCount = (picked.recoverCount || 0) + 1;
+      picked.lastUse = now; // 复活后重置衰减计时
+      picked.uses = [];
+      this.state.forgetting = this.state.forgetting.filter((e) => e.id !== picked.id);
+      this.state.active.push(picked);
+      this.save();
+    }
     return picked;
+  }
+
+  /**
+   * 日记触发判定（8.6-⑤ 触发式写的概率版，2026-11-22 改）。
+   * 默认"概率命中才写"，不是必然事件；宿主要求（force）时必写。
+   * 心理活动 mental={valence,label,sign} 影响概率：|valence| 越大越想写。
+   * @returns {{write:boolean, p:number, reason:string}}
+   */
+  journalShouldWrite({ mental = null, force = false, rng = Math.random } = {}) {
+    if (force) return { write: true, p: 1, reason: 'host' };
+    const v = Math.abs(Number(mental && mental.valence) || 0);
+    const p = clamp(JOURNAL_BASE_P + JOURNAL_MOOD_GAIN * v, 0, 1);
+    return { write: rng() < p, p: Number(p.toFixed(3)), reason: 'probability' };
+  }
+
+  /**
+   * 写一条日记（source=journal，隐私隔离；一般对话永不召回）。
+   * 心理活动赋值进 meta，并影响内容权重：|valence| 越大，initWeight 越高。
+   * @param {{text:string, mental?:object, force?:boolean, rng?:Function, at?:number}} o
+   */
+  journalWrite({ text, mental = null, force = false, rng = Math.random, at } = {}) {
+    const body = String(text || '').trim();
+    if (!body) return { written: false, reason: 'empty' };
+    const decision = this.journalShouldWrite({ mental, force, rng });
+    if (!decision.write) return { written: false, ...decision };
+    const v = Math.abs(Number(mental && mental.valence) || 0);
+    const evt = this.addEvent({
+      text: body,
+      kind: 'fact',          // journal 走 alias → fact；隔离靠 source=journal
+      source: 'journal',
+      at: Number(at) || this.now(),
+      initWeight: PRESETS.journal.initWeight * (1 + v), // 情绪越强，日记权重越高
+      meta: {
+        mental: mental ? {
+          valence: Number(mental.valence) || 0,
+          label: String(mental.label || ''),
+          sign: Number(mental.sign) || 0,
+        } : null,
+        trigger: decision.reason,
+        probability: decision.p,
+      },
+    });
+    return { written: Boolean(evt), ...decision, event: evt };
   }
 
   /** 梦境缓存到期硬清除（绕过权重公式，绝不进遗忘层） */
@@ -738,5 +793,5 @@ class Memory {
 
 module.exports = {
   Memory, PRESETS, KINDS, KIND_ALIAS, tokenize, dayKey, scoreStrength, tagOf,
-  HOUR, DAY, DECAY_CAP, FORGET_K, BIAS_CAP, RECOVER_MAX, DREAM_TTL,
+  HOUR, DAY, DECAY_CAP, FORGET_K, BIAS_CAP, RECOVER_MAX, DREAM_TTL, JOURNAL_BASE_P, JOURNAL_MOOD_GAIN,
 };

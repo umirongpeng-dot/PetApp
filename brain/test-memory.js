@@ -264,21 +264,76 @@ ok('forgetTick 按比例删除，不全删', () => {
   assert.strictEqual(r.removed, 2);
   assert.strictEqual(mem.state.forgetting.length, 8);
 });
-ok('梦境追回有概率，且受追回次数上限约束', () => {
+ok('梦境选材完全随机：活跃层+遗忘层合并池，无深度/次数门槛', () => {
   const { mem } = freshState();
-  mem.state.forgetting.push({ id: 'f1', at: clock - DAY, day: 'x', kind: 'chat', source: 'agent', text: '快忘的事', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock - DAY, recoverCount: RECOVER_MAX });
-  assert.strictEqual(mem.dreamRecall({ rng: () => 0 }), null, '次数用尽不应再被追回');
-  mem.state.forgetting[0].recoverCount = 0;
+  mem.state.forgetting.push({ id: 'f1', at: clock - 30 * DAY, day: 'x', kind: 'chat', source: 'agent', text: '很久以前的事', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock - 30 * DAY, recoverCount: RECOVER_MAX });
+  mem.state.active.push({ id: 'a1', at: clock, day: 'x', kind: 'fact', source: 'agent', text: '今天的事', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock, recoverCount: 0 });
+  // rng=()=>0 必取池中第一项（遗忘层，即使次数已达上限也应可被抽中）
   const got = mem.dreamRecall({ rng: () => 0 });
-  assert.ok(got, '应追回');
-  assert.strictEqual(got.recoverCount, 1);
-  assert.ok(mem.state.active.some((e) => e.id === 'f1'));
+  assert.strictEqual(got.id, 'f1', '次数上限不应再阻挡抽取');
+  assert.strictEqual(got.recoverCount, RECOVER_MAX + 1, '仅记账，不做门槛');
+  assert.ok(mem.state.active.some((e) => e.id === 'f1'), '遗忘层命中应复活');
 });
-ok('追回后重置衰减计时', () => {
+ok('梦境选材：抽中活跃层条目不走复活、不改层级', () => {
+  const { mem } = freshState();
+  mem.state.forgetting.push({ id: 'f1', at: clock, day: 'x', kind: 'chat', source: 'agent', text: '遗忘的事', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock, recoverCount: 0 });
+  mem.state.active.push({ id: 'a1', at: clock, day: 'x', kind: 'fact', source: 'agent', text: '活跃的事', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock, recoverCount: 0 });
+  // rng=()=>0.9999 取池中最后一项（活跃层）
+  const got = mem.dreamRecall({ rng: () => 0.9999 });
+  assert.strictEqual(got.id, 'a1');
+  assert.strictEqual(mem.state.forgetting.length, 1, '遗忘层不应被动');
+});
+ok('梦境选材排除 pin 与日记（隐私隔离）', () => {
+  const { mem } = freshState();
+  mem.state.forgetting.push({ id: 'f1', at: clock, day: 'x', kind: 'fact', source: 'agent', text: '一条', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock, pin: true });
+  mem.state.active.push({ id: 'j1', at: clock, day: 'x', kind: 'fact', source: 'journal', text: '私密日记', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock });
+  assert.strictEqual(mem.dreamRecall({ rng: () => 0 }), null, 'pin 与日记都不应成为梦境素材');
+});
+ok('复活后重置衰减计时', () => {
   const { mem } = freshState();
   mem.state.forgetting.push({ id: 'f2', at: clock - 9 * DAY, day: 'x', kind: 'chat', source: 'agent', text: '旧事', tags: [], initWeight: 1, halfLife: 24, uses: [], lastUse: clock - 9 * DAY, recoverCount: 0 });
   mem.dreamRecall({ rng: () => 0 });
   assert.strictEqual(mem.state.active[0].lastUse, clock);
+});
+
+// ============ 8b. 日记概率触发 ============
+section('8b. 日记概率触发与心理活动');
+ok('日记默认靠概率，rng 不命中则不写', () => {
+  const { mem } = freshState();
+  const r = mem.journalWrite({ text: '随便记一句', rng: () => 0.999 });
+  assert.strictEqual(r.written, false);
+  assert.strictEqual(mem.state.active.length, 0);
+});
+ok('宿主要求（force）必写，且 p=1', () => {
+  const { mem } = freshState();
+  const r = mem.journalWrite({ text: '主人让我写的', force: true, rng: () => 0.999 });
+  assert.strictEqual(r.written, true);
+  assert.strictEqual(r.p, 1);
+  assert.strictEqual(r.reason, 'host');
+  assert.ok(mem.state.active.some((e) => e.source === 'journal'));
+});
+ok('心理活动提升触发概率：|valence| 越大 p 越高', () => {
+  const { mem } = freshState();
+  const calm = mem.journalShouldWrite({ mental: { valence: 0 }, rng: () => 0 });
+  const sad = mem.journalShouldWrite({ mental: { valence: -0.8 }, rng: () => 0 });
+  assert.ok(sad.p > calm.p, '强烈情绪应更易触发');
+  assert.ok(sad.write, 'rng=0 必命中');
+});
+ok('心理活动赋值进日记 meta 并影响内容权重', () => {
+  const { mem } = freshState();
+  const mental = { valence: -0.8, label: '难过', sign: -1 };
+  const r = mem.journalWrite({ text: '今天很难过', mental, force: true });
+  const e = mem.state.active.find((x) => x.id === r.event.id);
+  assert.deepStrictEqual(e.meta.mental, { valence: -0.8, label: '难过', sign: -1 });
+  const plain = mem.journalWrite({ text: '平静的一天', force: true });
+  const e2 = mem.state.active.find((x) => x.id === plain.event.id);
+  assert.ok(e.initWeight > e2.initWeight, '情绪越强，日记权重越高');
+});
+ok('日记写入后仍受隐私隔离：普通检索不召回', () => {
+  const { mem } = freshState();
+  mem.journalWrite({ text: '今天偷偷哭了一下', force: true });
+  const hits = mem.recall('偷偷哭');
+  assert.ok(!hits.some((x) => x.source === 'journal'), '日记不该出现在普通检索');
 });
 
 // ============ 9. 检索触发与上下文注入 ============
