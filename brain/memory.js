@@ -110,6 +110,7 @@ class Memory {
   constructor(opts = {}) {
     this.dir = opts.dir || path.join(process.cwd(), 'memory-data');
     this.eventDir = path.join(this.dir, 'events');
+    this.diaryDir = opts.diaryDir || path.join(path.dirname(this.dir), 'diary');
     this.statePath = path.join(this.dir, 'state.json');
     this._now = typeof opts.now === 'function' ? opts.now : Date.now;
     this.state = {
@@ -683,7 +684,24 @@ class Memory {
         probability: decision.p,
       },
     });
+    if (evt) this._appendDiaryFile(evt, mental, decision);
     return { written: Boolean(evt), ...decision, event: evt };
+  }
+
+  /** 日记同步落一份人类可读文件：diary/YYYY-MM-DD.md（追加，不影响总库/活跃层） */
+  _appendDiaryFile(evt, mental, decision) {
+    try {
+      fs.mkdirSync(this.diaryDir, { recursive: true });
+      const at = new Date(evt.at);
+      const hh = String(at.getHours()).padStart(2, '0');
+      const mm = String(at.getMinutes()).padStart(2, '0');
+      const mood = mental && mental.label ? mental.label : '平静';
+      const trigger = decision.reason === 'host' ? '宿主要求' : '概率触发 ' + decision.p;
+      const block = '\n## ' + hh + ':' + mm + '\n\n' + evt.text + '\n\n> 心情：' + mood + ' · ' + trigger + '\n';
+      fs.appendFileSync(path.join(this.diaryDir, evt.day + '.md'), block, 'utf8');
+    } catch (err) {
+      console.error('[memory] 日记文件落盘失败:', err.message);
+    }
   }
 
   /** 梦境缓存到期硬清除（绕过权重公式，绝不进遗忘层） */

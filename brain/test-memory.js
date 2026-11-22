@@ -335,6 +335,15 @@ ok('日记写入后仍受隐私隔离：普通检索不召回', () => {
   const hits = mem.recall('偷偷哭');
   assert.ok(!hits.some((x) => x.source === 'journal'), '日记不该出现在普通检索');
 });
+ok('日记同步落一份可读文件到 diary/日期.md', () => {
+  const { mem, dir } = freshState();
+  mem.journalWrite({ text: '写给文件的日记', force: true, mental: { valence: 0.6, label: '满足', sign: 1 } });
+  const f = path.join(path.dirname(dir), 'diary', dayKey(clock) + '.md');
+  assert.ok(fs.existsSync(f), 'diary 文件应存在');
+  const body = fs.readFileSync(f, 'utf8');
+  assert.ok(body.includes('写给文件的日记'), '应含日记正文');
+  assert.ok(body.includes('满足') && body.includes('宿主要求'), '应含心情与触发方式');
+});
 
 // ============ 9. 检索触发与上下文注入 ============
 section('9. 检索触发（通路 A）');
