@@ -387,7 +387,11 @@ async function llmRequest(baseURL, apiKey, model, prompt) {
       headers: Object.assign({ 'content-type': 'application/json' }, apiKey ? { authorization: 'Bearer ' + apiKey } : {}),
       body: JSON.stringify({ model, messages: [{ role: 'user', content: String(prompt || '') }], temperature: 0.7 }),
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) {
+      let detail = '';
+      try { const e = await res.json(); detail = (e.error && (e.error.message || e.error.code)) || ''; } catch {}
+      throw new Error('HTTP ' + res.status + (detail ? '：' + String(detail).slice(0, 200) : ''));
+    }
     const j = await res.json();
     const text = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
     return { ok: true, text: typeof text === 'string' ? text.trim() : JSON.stringify(j).slice(0, 500) };
