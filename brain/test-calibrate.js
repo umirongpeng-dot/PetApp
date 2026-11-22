@@ -68,6 +68,51 @@ ok('空样本不崩，返回全 0 且不可应用', () => {
   assert.strictEqual(r.quantiles.p50, 0);
 });
 
+// ==== 样本枯竭兜底（opt-in，默认关闭行为不变）====
+ok('默认关闭软启动：样本不足仍拒绝（旧行为不变）', () => {
+  const s = Array.from({ length: 20 }, (_, i) => ({
+    valence: 0.3 + i * 0.01, kind: 'directed', at: Date.now() - i * 86400000,
+  }));
+  const r = C.analyze(s);
+  assert.strictEqual(r.enough, false);
+  assert.strictEqual(r.recommended, null);
+  assert.strictEqual(r.mode, 'insufficient');
+  assert.strictEqual(r.bootstrap, undefined, '未开启时无 bootstrap 字段');
+});
+ok('软启动：有效样本≥8 且跨度≥14天 → 给收缩推荐', () => {
+  const now = Date.now();
+  const s = Array.from({ length: 10 }, (_, i) => ({
+    valence: 0.6, kind: 'directed', at: now - i * 2 * 86400000, // 10 条，跨 18 天
+  }));
+  const r = C.analyze(s, { allowBootstrap: true, current: 0.4 });
+  assert.strictEqual(r.mode, 'bootstrap');
+  assert.strictEqual(r.enough, false, '正式门槛仍未达到');
+  assert.strictEqual(r.bootstrap.qualified, true);
+  assert.ok(r.bootstrap.spanDays >= 14);
+  assert.ok(r.recommended > 0.4 && r.recommended <= C.THETA_MAX, '从 0.4 向 P75 收缩后应 >0.4');
+  assert.ok(r.recommended < 0.6, '收缩后不应直接等于 P75');
+});
+ok('软启动拒绝：跨度不足 14 天', () => {
+  const now = Date.now();
+  const s = Array.from({ length: 20 }, (_, i) => ({
+    valence: 0.6, kind: 'directed', at: now - i * 3600000, // 20 条但只跨 20 小时
+  }));
+  const r = C.analyze(s, { allowBootstrap: true, current: 0.4 });
+  assert.strictEqual(r.recommended, null);
+  assert.strictEqual(r.mode, 'insufficient');
+  assert.strictEqual(r.bootstrap.qualified, false);
+  assert.ok(r.reason.includes('跨度'));
+});
+ok('软启动拒绝：有效样本 <8（即使跨度够）', () => {
+  const now = Date.now();
+  const s = Array.from({ length: 5 }, (_, i) => ({
+    valence: 0.6, kind: 'directed', at: now - i * 3 * 86400000,
+  }));
+  const r = C.analyze(s, { allowBootstrap: true, current: 0.4 });
+  assert.strictEqual(r.recommended, null);
+  assert.ok(r.reason.includes('软启动需 ≥8'));
+});
+
 console.log('\n────────────────────────');
 console.log(fails.length ? '有失败 ' + fails.length + ' / 通过 ' + pass : '全部通过：' + pass + ' 项');
 if (fails.length) { fails.forEach((f) => console.log(' - ' + f)); process.exit(1); }

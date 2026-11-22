@@ -536,14 +536,24 @@ class Memory {
 
   eventFile(dateKeyStr) { return path.join(this.eventDir, dateKeyStr + '.jsonl'); }
 
-  readEvents(dateKeyStr) {
+  /**
+   * 读某天的总库事件。
+   * 默认过滤墓碑记录（op:'del'）——墓碑只服务重建，不参与任何常规读取，
+   * 使 packDay / syncIndex / listTotal / recallDialogue 等现有调用点自动安全。
+   * 只有重建器显式传 includeTombstones:true 才拿到原始行。
+   * @param {string} dateKeyStr
+   * @param {{includeTombstones?: boolean}} opts
+   */
+  readEvents(dateKeyStr, opts = {}) {
     const file = this.eventFile(dateKeyStr);
     if (!fs.existsSync(file)) return [];
-    return fs.readFileSync(file, 'utf8')
+    let rows = fs.readFileSync(file, 'utf8')
       .split('\n')
       .filter(Boolean)
       .map((line) => { try { return JSON.parse(line); } catch { return null; } })
       .filter(Boolean);
+    if (!opts.includeTombstones) rows = rows.filter((e) => !(e && e.op === 'del'));
+    return rows;
   }
 
   // === 总库写入（触发式写：只写值得记的）===
@@ -1135,6 +1145,80 @@ class Memory {
     return { entities: count('entities'), topics: count('topics'), kinds: count('kind') };
   }
 
+  /**
+   * 墓碑（P1-2）：扫描全部总库文件，返回被删除过的 id → 删除时间。
+   * 与审计不同，墓碑写在 append-only 的总库里，不受 audit 500 条截断影响。
+   * @returns {Map<string, number>} id → 删除时间戳
+   */
+  tombstones() {
+    const out = new Map();
+    try {
+      const days = fs.readdirSync(this.eventDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort();
+      for (const f of days) {
+        for (const e of this.readEvents(f.replace(/\.jsonl$/, ''), { includeTombstones: true })) {
+          if (e && e.op === 'del' && e.id != null && Number.isFinite(Number(e.at))) {
+            const prev = out.get(e.id);
+            if (prev == null || Number(e.at) > prev) out.set(e.id, Number(e.at));
+          }
+        }
+      }
+    } catch (e) { console.error('[memory] 墓碑扫描失败:', e.message); }
+    return out;
+  }
+
+  /**
+   * 从总库重建活跃层（P1-2）：重放所有非 dialogue / 非墓碑事件，墓碑 id 一律跳过。
+   * 这是数据修复工具，不自动运行；默认 dryRun=true 只预览不落盘。
+   * 重建只重置 active / forgetting，bias / audit / formula / packedDays 原样保留。
+   * 注意：重建是"当天权重"快照，历史 uses/pin/hostBoost 等运行态不保存在总库，
+   * 因此重建后这些运行态按事件快照重置——这是总库只存事件语义的既定边界。
+   * @param {{dryRun?: boolean, by?: string, reason?: string}} opts
+   */
+  rebuildFromEvents(opts = {}) {
+    const dryRun = opts.dryRun !== false;
+    const by = String(opts.by || 'host');
+    const reason = String(opts.reason || '从总库重建活跃层');
+    const tombs = this.tombstones();
+    const now = this.now();
+    const days = fs.readdirSync(this.eventDir)
+      .filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort();
+    const active = [];
+    const forgetting = [];
+    const seen = new Set();
+    let replayed = 0, skippedTomb = 0, skippedDialogue = 0;
+    for (const f of days) {
+      for (const evt of this.readEvents(f.replace(/\.jsonl$/, ''))) {
+        if (!evt || evt.id == null) continue;
+        if (tombs.has(evt.id)) { skippedTomb++; continue; }
+        if (evt.kind === 'dialogue' || (evt.meta && evt.meta.dialogue)) { skippedDialogue++; continue; }
+        const key = this._mergeKey(evt);
+        if (seen.has(key)) continue; // 与 packDay 一致：同类去重，保留首条
+        seen.add(key);
+        const entry = this._entryFrom(evt);
+        const w = this.weightOf(entry, now);
+        if (w.forgotten) forgetting.push(entry); else active.push(entry);
+        replayed++;
+      }
+    }
+    const result = {
+      dryRun, applied: !dryRun, tombstones: tombs.size, replayed,
+      skippedTomb, skippedDialogue,
+      active: active.length, forgetting: forgetting.length,
+    };
+    if (!dryRun) {
+      this.state.active = active;
+      this.state.forgetting = forgetting;
+      this.state.audit.push({
+        at: now, type: 'rebuild', by,
+        text: '从总库重建活跃层',
+        reason: reason + '（墓碑屏蔽 ' + skippedTomb + ' 条，重放 ' + replayed + ' 条）',
+      });
+      if (this.state.audit.length > 500) this.state.audit = this.state.audit.slice(-500);
+      this.save();
+    }
+    return result;
+  }
+
   /** 总库全量视图：按天读 events/*.jsonl，可按 kind / 关键词过滤，不做任何检索/衰减 */
   /**
    * 二级库视图：把某个分类的周档 md 解析成行，供宿主在面板里查看
@@ -1239,7 +1323,12 @@ class Memory {
     return e;
   }
 
-  /** 销账/删除：留痕且返回痕迹（禁止静默销账，8.4-②） */
+  /**
+   * 销账/删除：留痕且返回痕迹（禁止静默销账，8.4-②）
+   * 同时向总库追加一条墓碑（op:'del'）——总库 append-only，墓碑永不删。
+   * 这样将来从总库重建活跃层时，被删 id 会被墓碑屏蔽，不会复活（P1-2）。
+   * 审计有 500 条截断上限，不可作为重建的唯一依据，故墓碑写在总库。
+   */
   remove(id, { by = 'host', reason = '' } = {}) {
     const inActive = this.state.active.find((e) => e.id === id);
     const inForget = this.state.forgetting.find((e) => e.id === id);
@@ -1247,9 +1336,16 @@ class Memory {
     if (!target) return null;
     this.state.active = this.state.active.filter((e) => e.id !== id);
     this.state.forgetting = this.state.forgetting.filter((e) => e.id !== id);
-    const trace = { at: this.now(), id, text: String(target.text).slice(0, 60), by, reason };
+    const at = this.now();
+    const trace = { at, id, text: String(target.text).slice(0, 60), by, reason };
     this.state.audit.push(trace);
     if (this.state.audit.length > 500) this.state.audit = this.state.audit.slice(-500);
+    // 墓碑追加到"删除当天"的总库文件；重建时按 id 收集全部墓碑
+    try {
+      fs.mkdirSync(this.eventDir, { recursive: true });
+      fs.appendFileSync(this.eventFile(dayKey(at)),
+        JSON.stringify({ op: 'del', id, at, by, reason, text: String(target.text).slice(0, 60) }) + '\n');
+    } catch (e) { console.error('[memory] 墓碑写入失败:', e.message); }
     this.save();
     return trace;
   }

@@ -435,6 +435,60 @@ ok('班排表行动 → 最轻档', () => {
   assert.strictEqual(e.initWeight, 0.35);
 });
 
+// ============ 12. 墓碑机制 / 总库重建（P1-2）============
+section('12. 墓碑机制与总库重建');
+ok('remove 追加墓碑到总库（raw 可见，常规读取不可见）', () => {
+  const { mem, dir } = freshState();
+  const e = mem.addEvent({ text: '我对花生过敏', kind: 'strong', at: clock });
+  mem.remove(e.id, { reason: '说错了' });
+  const d = dayKey(clock);
+  const raw = mem.readEvents(d, { includeTombstones: true });
+  const normal = mem.readEvents(d);
+  assert.ok(raw.some((x) => x.op === 'del' && x.id === e.id), 'raw 应有墓碑');
+  assert.ok(!normal.some((x) => x.op === 'del'), '常规读取应过滤墓碑');
+  assert.strictEqual(mem.tombstones().get(e.id), clock, 'tombstones() 收集到墓碑');
+});
+ok('重建时墓碑 id 不复活（核心验收）', () => {
+  const { mem } = freshState();
+  const keep = mem.addEvent({ text: '我喜欢橘猫', kind: 'chat', at: clock });
+  const gone = mem.addEvent({ text: '我对花生过敏', kind: 'strong', at: clock });
+  mem.remove(gone.id, { reason: '删掉' });
+  // 模拟"活跃层被清空后从总库重建"
+  mem.state.active = [];
+  const dry = mem.rebuildFromEvents({ dryRun: true });
+  assert.strictEqual(dry.tombstones, 1);
+  assert.strictEqual(dry.skippedTomb, 1);
+  assert.strictEqual(dry.active, 1, '只剩未删的 keep');
+  assert.strictEqual(mem.state.active.length, 0, 'dryRun 不改状态');
+  const applied = mem.rebuildFromEvents({ dryRun: false });
+  assert.strictEqual(applied.applied, true);
+  assert.strictEqual(mem.state.active.length, 1);
+  assert.strictEqual(mem.state.active[0].id, keep.id, '复活的是 keep');
+  assert.ok(!mem.state.active.some((x) => x.id === gone.id), '被删项不复活');
+});
+ok('重建后 dialogue 不进活跃层，且审计留痕', () => {
+  const { mem } = freshState();
+  const e = mem.addEvent({ text: '普通记忆', kind: 'chat', at: clock });
+  mem.recordDialogue('主人', '小鱼', clock);
+  mem.state.active = [];
+  const before = mem.audits().length;
+  const r = mem.rebuildFromEvents({ dryRun: false });
+  assert.strictEqual(r.skippedDialogue, 1, '对话事件被跳过');
+  assert.strictEqual(mem.state.active.length, 1);
+  assert.strictEqual(mem.state.active[0].id, e.id);
+  assert.strictEqual(mem.audits().length, before + 1, '重建写审计');
+});
+ok('重建保留 bias / formula，不误删白名单', () => {
+  const { mem } = freshState();
+  mem.addEvent({ text: '记住我喜欢听歌', kind: 'strong', at: clock });
+  mem.setBias({ white: ['听歌'], gray: [] });
+  const formula = mem.getFormula();
+  mem.state.active = [];
+  mem.rebuildFromEvents({ dryRun: false });
+  assert.ok(mem.state.bias.white.some((x) => x.tag === '听歌'), '白名单保留');
+  assert.deepStrictEqual(mem.getFormula(), formula, '公式参数保留');
+});
+
 // ============ 汇总 ============
 console.log('\n' + (fail === 0 ? '全部通过' : '有失败') + '：' + pass + ' 通过 / ' + fail + ' 失败');
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {}

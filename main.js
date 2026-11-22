@@ -1053,8 +1053,12 @@ function startHttpServer(port, attempt = 0) {
         return json(200, { ok: true, snapshot: mind.snapshot() });
       }
       if (action === 'calibrate') {
-        // 采样分析结果：apply=true 时把推荐值写进 config.mind.thetaVal（样本不足则拒绝）
-        const stats = calibrate.analyze(readValenceSamples());
+        // 采样分析结果：apply=true 时把推荐值写进 config.mind.thetaVal（无推荐则拒绝）
+        // 开启样本枯竭兜底：有效样本≥8 且跨度≥14天时给收缩推荐，否则维持旧行为
+        const stats = calibrate.analyze(readValenceSamples(), {
+          allowBootstrap: true,
+          current: Number((config.mind && config.mind.thetaVal) || calibrate.THETA_MIN),
+        });
         if (data.apply) {
           if (!stats.enough || stats.recommended == null) {
             return json(200, { ok: false, applied: false, stats, error: stats.reason });
@@ -1156,7 +1160,10 @@ function startHttpServer(port, attempt = 0) {
     }
     if (url.pathname === '/calibration' && req.method === 'GET') {
       const samples = readValenceSamples();
-      const stats = calibrate.analyze(samples);
+      const stats = calibrate.analyze(samples, {
+        allowBootstrap: true,
+        current: Number((config.mind && config.mind.thetaVal) || calibrate.THETA_MIN),
+      });
       return json(200, {
         ok: true,
         current: Number((config.mind && config.mind.thetaVal) || calibrate.THETA_MIN),
@@ -1217,6 +1224,15 @@ function startHttpServer(port, attempt = 0) {
         return json(200, { ok: true, formula: memory.setFormula(data.patch || {}, String(data.reason || '')) });
       }
       if (action === 'pack') return json(200, { ok: true, result: memory.packDay(String(data.day || dayKey(Date.now() - 86400000))) });
+      // 从总库重建活跃层（P1-2）：默认只预览，必须 apply=true 才落盘
+      if (action === 'rebuild') {
+        const result = memory.rebuildFromEvents({
+          dryRun: data.apply !== true,
+          by: String(data.by || 'host'),
+          reason: String(data.reason || '宿主在面板触发重建'),
+        });
+        return json(200, { ok: true, result });
+      }
       if (action === 'forgetTick') return json(200, { ok: true, result: memory.forgetTick(Number(data.ratio) || 0.15) });
       if (action === 'dream') {
         const e = memory.dreamRecall();
