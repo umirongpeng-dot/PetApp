@@ -77,4 +77,17 @@ contextBridge.exposeInMainWorld('petApi', {
   biliFeed: (o) => ipcRenderer.invoke('bili:feed', o),
   biliFetch: (o) => ipcRenderer.invoke('bili:fetch', o),
   runTest: (id) => ipcRenderer.invoke('opt:test:run', id),
+  /* BILI-L3-INJECT api */
+  biliBrowseStart:    ()      => ipcRenderer.invoke('bili:browse:start'),
+  biliBrowseStop:     ()      => ipcRenderer.invoke('bili:browse:stop'),
+  biliBrowseSetEnabled:(v)    => ipcRenderer.invoke('bili:browse:setEnabled', v),
+  biliBrowseTakeover: (r)     => ipcRenderer.invoke('bili:browse:takeover', r),
+  biliBrowseResume:   ()      => ipcRenderer.invoke('bili:browse:resume'),
+  biliBrowseStatus:   ()      => ipcRenderer.invoke('bili:browse:status'),
+  biliBrowseReason:   ()      => ipcRenderer.invoke('bili:browse:reason'),
+  biliBrowseSummary:  ()      => ipcRenderer.invoke('bili:browse:summary'),
+  biliBrowseTrace:    (o)     => ipcRenderer.invoke('bili:browse:trace', o),
+  biliShareRecord:    (o)     => ipcRenderer.invoke('bili:share:record', o),
+  biliChoose:         (p)     => ipcRenderer.invoke('bili:choose', p),
+  biliFeedback:       (o)     => ipcRenderer.invoke('bili:feedback', o),
 });

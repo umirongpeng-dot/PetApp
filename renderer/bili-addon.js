@@ -160,3 +160,71 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
+
+/* BILI-L3-INJECT addon④ —— 卡片④交互；独立 IIFE，不改 panel.js */
+(function () {
+  'use strict';
+  if (window.__biliL3Ready) return;
+  window.__biliL3Ready = true;
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) {
+    return typeof window.__esc === 'function' ? window.__esc(s)
+      : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+          return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
+        });
+  }
+  function show(text) { var r = $('biliL3Result'); if (r) r.textContent = text; }
+  function out(text) { var o = $('biliL3Out'); if (o) o.textContent = text; }
+  function boot() {
+    if (!window.petApi || !petApi.biliBrowseStatus) return;
+    var start = $('biliL3Start'), stop = $('biliL3Stop'), tk = $('biliL3Takeover'),
+        tr = $('biliL3Trace'), sr = $('biliL3ShareRecord');
+    function refresh() {
+      return petApi.biliBrowseStatus().then(function (r) {
+        if (!r || !r.ok) { out('L3 模块不可用，保持手动链路'); return; }
+        out('ODD：' + (r.oddReasonText || '—') + ' · 今日 ' +
+          (r.browse && r.browse.dayCount && r.browse.dayCount[r.day] || 0) + ' 条' +
+          ' · 抑制 skip 行 ' + (r.skipSuppressed || 0));
+      }).catch(function (e) { out('状态失败：' + e.message); });
+    }
+    if (start) start.addEventListener('click', function () {
+      petApi.biliBrowseStart().then(function (r) {
+        // 1.6：如实渲染 odd.reason，不再乐观 note
+        out(r && r.ok ? ((r.odd && r.odd.ok) ? '已进入 ODD' : '未进入 ODD：' + (r.reason || '—'))
+                      : ('失败：' + ((r && r.reason) || '?')));
+        return refresh();
+      }).catch(function (e) { out('失败：' + e.message); });
+    });
+    if (stop) stop.addEventListener('click', function () {
+      petApi.biliBrowseStop().then(function () { out('已暂停'); return refresh(); }).catch(function(){});
+    });
+    if (tk) tk.addEventListener('click', function () {
+      petApi.biliBrowseTakeover('面板立即接管').then(function (r) {
+        out(r && r.ok ? '已接管（即时生效）' : '接管失败'); return refresh();
+      }).catch(function (e) { out('失败：' + e.message); });
+    });
+    if (tr) tr.addEventListener('click', function () {
+      Promise.all([petApi.biliBrowseTrace({ n:20 }), petApi.biliBrowseReason()]).then(function (a) {
+        var rows = (a[0] && a[0].rows) || [], reason = (a[1] && a[1].text) || '—';
+        show('当前理由：' + reason + '\n\n' + (rows.length
+          ? rows.map(function (x) {
+              return '[' + new Date(x.at).toLocaleString() + '] ' + (x.mode || x.event || '') +
+                ' · ' + (x.reason || x.text || '') + (x.bvid ? ' · ' + esc(x.bvid) : '') +
+                (x.total != null ? ' · ' + x.total + '/20' : '');
+            }).join('\n')
+          : '（暂无决策痕迹；常规 skip 不落盘）'));
+      }).catch(function (e) { show('trace 失败：' + e.message); });
+    });
+    if (sr) sr.addEventListener('click', function () {
+      var bv = (($('biliL3ShareBv') || {}).value || '').trim();
+      if (!/^BV[0-9A-Za-z]{10}$/.test(bv)) { out('BV 号格式不对'); return; }
+      // O3'：宿主用 bili-cli 手动发完动态后点一下；本按钮不发任何 B站请求
+      petApi.biliShareRecord({ bvid:bv }).then(function (r) {
+        out(r && r.ok ? '已记账（7 天去重生效）' : ('未记账：' + ((r && r.reason) || '?')));
+      }).catch(function (e) { out('失败：' + e.message); });
+    });
+    refresh();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

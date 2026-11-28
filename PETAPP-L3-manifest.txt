@@ -1,0 +1,8 @@
+brain\biliSource.js
+brain\biliChoose.js
+brain\biliBrowseLoop.js
+brain\biliMemory.js
+brain\biliConsolidate.js
+tools\v1-l3-scenarios.js
+patches\main.bili-l3.patch.md
+PETAPP-L3-TODO.md
