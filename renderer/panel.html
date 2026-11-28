@@ -96,6 +96,35 @@
       .opt-item:last-child { border-bottom:none; }
       .opt-item .nm { flex:1; word-break:break-all; }
       .opt-badge { display:inline-block; padding:1px 6px; border-radius:9px; font-size:11px; background:#eef2f8; color:#557; }
+      .opt-badge.ok { background:#e8f7ee; color:#2a8a55; }
+      .opt-badge.bad { background:#fdeceb; color:#c0392b; }
+      .opt-badge.busy { background:#fff4e0; color:#a96a12; }
+      /* 调用返回参数面板 */
+      .mm-panel { margin-top:8px; border:1px solid #e0e7f1; border-radius:8px; background:#f8fafc; padding:8px 10px; }
+      .mm-head { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:500; color:#2b3a55; margin-bottom:6px; }
+      .mm-head .sp { flex:1; }
+      .mm-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 12px; }
+      .mm-kv { display:flex; gap:6px; min-width:0; font-size:12px; line-height:1.5; }
+      .mm-kv.full { grid-column:1 / -1; }
+      .mm-kv .k { color:#8892a4; flex:none; }
+      .mm-kv .v { color:#223; word-break:break-all; font-family:Consolas,monospace; }
+      .mm-kv .v.num { color:#3568b8; }
+      .mm-kv .v.bad { color:#c0392b; }
+      .mm-raw { margin-top:7px; }
+      .mm-raw summary { cursor:pointer; color:#3568b8; font-size:12px; user-select:none; }
+      .mm-raw pre { margin:6px 0 0; padding:8px; background:#fff; border:1px solid #e6ebf3; border-radius:6px; max-height:220px; overflow:auto; font:11px/1.45 Consolas,monospace; color:#334; white-space:pre-wrap; word-break:break-all; }
+      .mm-allow { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:2px; padding:7px 9px;
+        background:#fff8ec; border:1px solid #f0dcb4; border-radius:6px; color:#8a5a12; font-size:12px; }
+      .mm-allow span { flex:1; min-width:160px; }
+      .mm-allow button { background:#fff; border-color:#e3c99a; color:#8a5a12; padding:4px 10px; font-size:12px; }
+      .mk-chk { display:flex; align-items:center; gap:4px; font-size:12px; color:#667; user-select:none; }
+      .mk-chk input { flex:none; margin:0; }
+      .mm-applied { grid-column:1/-1; margin-top:2px; padding:7px 9px; border-radius:6px; font-size:12px; line-height:1.55;
+        background:#eefaf1; border:1px solid #cfe9d8; color:#256b43; }
+      .mm-applied.bad { background:#fdeceb; border-color:#f3cfcb; color:#a5352a; }
+      .mm-applied b { font-weight:600; }
+      .mm-applied .dim { color:#5d7a69; }
+      .mm-applied.bad .dim { color:#8a5a52; }
       .lbl { display: inline-block; padding: 0 5px; margin-right: 4px; border-radius: 8px; font-size: 11px; }
       .lbl.ent { background: #e8f4ec; color: #2f6b45; }
       .lbl.top { background: #eef3fb; color: #3a5c8c; }
@@ -479,11 +508,36 @@
             <label class="opt-field">模型名<input id="mModel" type="text" placeholder="deepseek-chat" /></label>
           </div>
           <div class="row"><label class="opt-field">接口密钥（API Key）<input id="mKey" type="password" placeholder="留空则用已保存配置" /></label></div>
-          <div class="row"><button id="mCall" class="primary">调用</button><button id="mSave" class="plain">存为默认</button><span id="mOut" class="hint"></span></div>
+          <div class="row" style="align-items:center;flex-wrap:wrap">
+            <button id="mCall" class="primary">调用</button>
+            <button id="mSave" class="plain">存为默认</button>
+            <label class="mk-chk"><input id="mApply" type="checkbox" checked /><span>成功后设为全局模型</span></label>
+            <span id="mOut" class="hint" style="margin:0"></span>
+          </div>
+          <div class="hint" style="margin:-2px 0 0">「调用」发的是真实请求（不含密钥回显），<b>成功即把该模型设为全局模型</b>：对话 / 低语 / 日记 / B 站评分 / 记忆抽取全部改用它；调用失败不写配置。「存为默认」= 不测试直接写入（同样会切换）。https 主机第一次调用会走白名单：被拦时在下方返回参数里点「允许该主机并重试」。</div>
+          <!-- 调用返回参数：只读展示模型响应里的元信息（用量 / 耗时 / 模型名 / finish_reason / 原始 JSON） -->
+          <div class="mm-panel" id="mMetaBox">
+            <div class="mm-head"><span>调用返回参数</span><span class="sp"></span>
+              <span id="mMetaTime" class="hint" style="margin:0"></span>
+              <span id="mMetaTag" class="opt-badge">未调用</span>
+              <button id="mMetaClear" class="plain" style="padding:2px 8px;font-size:11px">清空</button>
+            </div>
+            <div class="mm-grid" id="mMetaGrid">
+              <div class="hint" style="margin:0;grid-column:1/-1">点「调用」后，这里逐项显示模型返回的参数：HTTP 状态、耗时、请求/返回模型名、token 用量、finish_reason、请求 ID，以及可展开的原始 JSON。</div>
+            </div>
+            <details class="mm-raw" id="mMetaRawWrap" hidden>
+              <summary>原始 JSON 返回（可选中复制）</summary>
+              <pre id="mMetaRaw"></pre>
+            </details>
+          </div>
         </div>
         <div class="opt-card">
-          <h3>云端 API（V1.0 · 仅离线层兜底）</h3>
-          <div class="hint" style="margin-bottom:6px">auto=本地优先、云端仅离线层兜底；local=只用本地；cloud=云端优先。云端必须 https，密钥经 IPC 保存且永不回显。</div>
+          <h3>本地 / 局域网 + 云端 API（决策层与离线层）</h3>
+          <div class="hint" style="margin-bottom:6px">auto=本地/局域网优先、云端仅兜底；local=只用本地/局域网；cloud=云端优先。局域网用 http + 私网 IP（10. / 172.16-31. / 192.168.），不支持主机名；云端必须 https，密钥经 IPC 保存且永不回显。</div>
+          <div class="row">
+            <label class="opt-field">本地 / 局域网端点<input id="llmLocalBase" type="text" placeholder="http://192.168.1.50:8000/v1" /></label>
+            <label class="opt-field">本地模型名<input id="llmLocalModel" type="text" placeholder="服务里的 model id" /></label>
+          </div>
           <div class="row">
             <label class="opt-field">模式<select id="llmMode"><option value="auto">auto（推荐）</option><option value="local">local</option><option value="cloud">cloud</option></select></label>
             <label class="opt-field">云端 Base URL<input id="cloudBase" type="text" placeholder="https://api.example.com/v1" /></label>
@@ -493,7 +547,7 @@
             <label class="opt-field">每日离线层预算（次）<input id="budgetOffline" type="number" min="0" max="200" value="8" /></label>
           </div>
           <div class="row"><label class="opt-field">云端 API Key<input id="cloudKey" type="password" placeholder="留空表示沿用已保存密钥" autocomplete="off" /></label></div>
-          <div class="row"><button id="llmSave" class="primary">保存云端配置</button><span id="llmOut" class="hint"></span></div>
+          <div class="row"><button id="llmSave" class="primary">保存模型配置</button><span id="llmOut" class="hint"></span></div>
           <div id="llmBudget" class="hint" style="margin-top:6px">预算读取中…</div>
         </div>
         <div class="opt-card">
@@ -502,7 +556,10 @@
           <div class="row"><button id="mScan" class="primary">扫描本地模型</button><button id="mProbe" class="plain">探测服务</button><button id="mLocalStop" class="plain">停止本地模型</button><span id="mScanOut" class="hint"></span></div>
           <div id="mModels"></div>
           <div class="row"><label class="opt-field">服务地址<input id="mLocalUrl" type="text" value="http://127.0.0.1:8080/v1" /></label><label class="opt-field">模型名（可选）<input id="mLocalModel" type="text" placeholder="选择 GGUF 后自动填入，也可填服务里的模型名" /></label></div>
-          <div class="row"><button id="mLocalCall" class="primary">直接调用</button><span id="mLocalOut" class="hint"></span></div>
+          <div class="row" style="align-items:center;flex-wrap:wrap"><button id="mLocalCall" class="primary">直接调用</button>
+            <label class="mk-chk"><input id="mLocalApply" type="checkbox" checked /><span>成功后设为全局模型</span></label>
+            <span id="mLocalOut" class="hint" style="margin:0"></span></div>
+          <div class="hint" style="margin:-2px 0 0">「直接调用」成功即把这台本地服务设为全局模型：对话 / 低语 / 日记 / 评分改走它，思维层（决策）的本地端点也一并指过去。</div>
         </div>
         <div class="opt-card"><h3>模型输出</h3><div id="mResult" class="opt-out">调用结果显示在这里。</div></div>
       </section>

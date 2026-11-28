@@ -214,6 +214,7 @@ function decryptConfigSecrets(c) {
     for (const p of c.modelPresets) if (p && typeof p.apiKey === 'string') p.apiKey = decryptSecret(p.apiKey);
   }
   if (c.llm && typeof c.llm.cloudKey === 'string') c.llm.cloudKey = decryptSecret(c.llm.cloudKey);
+  if (c.llm && typeof c.llm.localKey === 'string') c.llm.localKey = decryptSecret(c.llm.localKey);
   return c;
 }
 // 返回给渲染层的副本：所有密钥字段一律打码（含 config:changed 广播）
@@ -225,6 +226,8 @@ function sanitizeConfig(c) {
     for (const p of out.modelPresets) if (p && 'apiKey' in p) p.apiKey = '***';
   }
   if (out.llm && 'cloudKey' in out.llm) out.llm.cloudKey = '***';
+  // localKey 直接不给渲染层（连打码值都不给），否则面板整份回写会把真值覆盖成 '***'
+  if (out.llm && 'localKey' in out.llm) delete out.llm.localKey;
   return out;
 }
 function configForDisk() {
@@ -236,6 +239,7 @@ function configForDisk() {
       for (const p of src.modelPresets) if (p) p.apiKey = encryptSecret(p.apiKey);
     }
     if (src.llm) src.llm.cloudKey = encryptSecret(src.llm.cloudKey);
+    if (src.llm) src.llm.localKey = encryptSecret(src.llm.localKey);
     return src;
   } catch (_) { return config; }
 }
@@ -299,7 +303,8 @@ function validateBaseURL(raw) {
   }
   if (u.protocol === 'https:') {
     if (!httpsAllowHosts().has(u.hostname.toLowerCase())) {
-      return { ok: false, error: 'https baseURL 主机未在配置中显式允许' };
+      // allowHost 供面板弹「允许该主机并重试」用：只回主机名，不含端口/路径
+      return { ok: false, error: 'https baseURL 主机未在配置中显式允许', allowHost: u.hostname.toLowerCase() };
     }
     return { ok: true, url: u.href.replace(/\/$/, '') };
   }
@@ -687,10 +692,29 @@ const FOUR_NATURE_PROMPT = [
   '四性链：唯一性划边界 → 思维性做决定 → 行动性去执行，记忆性只为决定供素材。请始终以这套四性回应。',
 ].join('\n');
 
+// 面板「调用返回参数」面板的数据来源：meta 只读，不参与业务判断。
+// 字段按 OpenAI 兼容响应取值，缺失就留空，不猜。
+function llmMetaEmpty(baseURL, model) {
+  return {
+    baseURL: String(baseURL || ''), url: '', model: String(model || ''), returnedModel: '',
+    httpStatus: 0, latencyMs: 0, createdAt: 0, id: '', finishReason: '', requestId: '',
+    usage: null, replyChars: 0, error: '', raw: '', notSent: false,
+  };
+}
 async function llmRequest(baseURL, apiKey, model, prompt) {
   const checked = validateBaseURL(baseURL);
-  if (!checked.ok) return { ok: false, error: checked.error };
+  if (!checked.ok) {
+    // 本地校验就没过：请求根本没发出去，meta 也要如实体现（否则面板全是“—”看不出原因）
+    const meta = llmMetaEmpty(baseURL, model);
+    meta.url = String(baseURL || '').replace(/\/+$/, '') + '/chat/completions';
+    meta.notSent = true;
+    meta.error = checked.error;
+    return { ok: false, error: checked.error, meta, needAllowHost: checked.allowHost || '' };
+  }
   const url = checked.url + '/chat/completions';
+  const meta = llmMetaEmpty(checked.url, model);
+  meta.url = url;
+  const t0 = Date.now();
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -700,15 +724,38 @@ async function llmRequest(baseURL, apiKey, model, prompt) {
         // qwen3 等推理模型默认把 token 花在思考上：禁思考+限生成，避免 context 超限/空 content
         chat_template_kwargs: { enable_thinking: false }, max_tokens: 1024 }),
     });
+    meta.httpStatus = res.status;
+    meta.latencyMs = Date.now() - t0;
+    try {
+      meta.requestId = res.headers.get('x-request-id') || res.headers.get('x-ds-trace-id') ||
+        res.headers.get('cf-ray') || '';
+    } catch (_) {}
     if (!res.ok) {
       let detail = '';
-      try { const e = await res.json(); detail = (e.error && (e.error.message || e.error.code)) || ''; } catch {}
+      try {
+        const e = await res.json();
+        detail = (e.error && (e.error.message || e.error.code)) || '';
+        meta.raw = JSON.stringify(e, null, 2).slice(0, 6000);
+      } catch {}
       throw new Error('HTTP ' + res.status + (detail ? '：' + String(detail).slice(0, 200) : ''));
     }
     const j = await res.json();
-    const text = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-    return { ok: true, text: typeof text === 'string' ? text.trim() : JSON.stringify(j).slice(0, 500) };
-  } catch (e) { return { ok: false, error: e.message }; }
+    meta.createdAt = Number(j.created) || 0;
+    meta.id = String(j.id || '');
+    meta.returnedModel = String(j.model || '');
+    meta.usage = (j.usage && typeof j.usage === 'object') ? j.usage : null;
+    meta.raw = JSON.stringify(j, null, 2).slice(0, 6000);
+    const ch0 = (j.choices && j.choices[0]) || null;
+    meta.finishReason = (ch0 && ch0.finish_reason) || '';
+    const text = ch0 && ch0.message && ch0.message.content;
+    const out = typeof text === 'string' ? text.trim() : JSON.stringify(j).slice(0, 500);
+    meta.replyChars = out.length;
+    return { ok: true, text: out, meta };
+  } catch (e) {
+    if (!meta.latencyMs) meta.latencyMs = Date.now() - t0;
+    meta.error = String((e && e.message) || e);
+    return { ok: false, error: meta.error, meta };
+  }
 }
 
 function scanGguf() {
@@ -737,8 +784,11 @@ async function llmChat(messages) {
   // 占位云端配置（空 Key / "local" / 指向本机旧端口）不算真云端，应自动走本地模型。
   const placeholderCloud = !cfg.apiKey || /^(local|none)$/i.test(String(cfg.apiKey)) ||
     /^https?:\/\/(127\.0\.0\.1|localhost):8090\/?(v\d+\/?)?$/i.test(String(cfg.baseURL || ''));
-  if (lmCfg.file && fs.existsSync(lmCfg.file)) {
-    const text = await localModel.chat(messages, { model: lmCfg.file, baseURL: lmCfg.baseURL || '' });
+  // 方式二「直接调用」存的是服务里的模型名（不一定是本机 gguf 文件），两种引用都要能走本地服务
+  const localModelRef = String(lmCfg.model || lmCfg.file || '');
+  const localFileOk = !lmCfg.file || fs.existsSync(String(lmCfg.file));
+  if (localModelRef && localFileOk) {
+    const text = await localModel.chat(messages, { model: localModelRef, baseURL: lmCfg.baseURL || '' });
     if (text) return text;
     // 本地不可用则继续尝试 API 配置（若有）
   } else if (placeholderCloud) {
@@ -2739,15 +2789,13 @@ ipcMain.handle('env:info', () => ({
   }));
   ipcMain.handle('opt:chat:save', (_e, c) => {
     const key = String((c && c.apiKey) || '').trim();
-    config.chat = Object.assign({}, config.chat, {
+    // 与「调用」走同一条切换逻辑：保存即全局生效，否则会出现「存了配置但对话还用旧的」
+    const r = applyGlobalModel('chat', {
       baseURL: String((c && c.baseURL) || '').trim(),
-      // 面板拿到的是 '***' 打码值，原样回传时保留已有真实 key
-      apiKey: key === '***' ? String((config.chat && config.chat.apiKey) || '') : key,
+      apiKey: key === '***' ? '' : key,   // '***' = 面板打码值，保留已存密钥
       model: String((c && c.model) || '').trim(),
     });
-    delete config.localModel;  // 显式保存云端配置 = 切回云端，不再被本地截胡
-    saveConfig();
-    return { ok: true };
+    return r.ok ? { ok: true, applied: r } : { ok: false, error: r.error };
   });
   // === 模型预设：保存多套配置，一键切换（切换后立即生效，无需重启）===
   ipcMain.handle('opt:preset:list', () => {
@@ -2788,7 +2836,10 @@ ipcMain.handle('env:info', () => ({
   ipcMain.handle('opt:preset:use', (_e, id) => {
     const p = (Array.isArray(config.modelPresets) ? config.modelPresets : []).find((x) => x.id === String(id || ''));
     if (!p) return { ok: false, error: '预设不存在' };
-    config.chat = { baseURL: p.baseURL || '', apiKey: p.apiKey || '', model: p.model || '' };
+    // 保留 allowedHosts 等 chat 附加字段：整体替换会把「已允许的主机」清空
+    config.chat = Object.assign({}, config.chat, {
+      baseURL: p.baseURL || '', apiKey: p.apiKey || '', model: p.model || '',
+    });
     delete config.localModel;  // 切云端预设后对话应走该预设，本地模型不再截胡
     saveConfig();
     const view = sanitizeConfig(config);
@@ -2798,15 +2849,82 @@ ipcMain.handle('env:info', () => ({
     }
     return { ok: true, chat: view.chat, name: p.name };
   });
+  // 面板「允许该主机并重试」：把用户手输的 https 主机写进白名单（落配置 + 审计留痕）。
+  // 只接受裸域名，不接受协议/端口/路径/账号信息；白名单只增不减，不会顺带放宽其它限制。
+  ipcMain.handle('opt:chat:allow-host', (_e, host) => {
+    const raw = String(host || '').trim().toLowerCase();
+    const h = raw.replace(/^https?:\/\//, '').split('/')[0].replace(/:\d+$/, '');
+    const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+    const okHost = !isIpv4 && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(h) && h.length <= 253;
+    if (!okHost) {
+      return { ok: false, error: isIpv4
+        ? '不接受 IP 字面量：局域网请用 http + 私网 IP（10./172.16-31./192.168.），云端请填域名'
+        : '主机名非法，只接受形如 api.deepseek.com 的域名' };
+    }
+    if (!config.chat) config.chat = {};
+    if (!Array.isArray(config.chat.allowedHosts)) config.chat.allowedHosts = [];
+    if (config.chat.allowedHosts.indexOf(h) < 0) config.chat.allowedHosts.push(h);
+    saveConfig();
+    v1Audit('chat-host-allowed', h);
+    return { ok: true, host: h, allowedHosts: config.chat.allowedHosts.slice() };
+  });
+  // === 调用即切换：把刚刚调用成功的模型设为全局模型 ===
+  // 一处写入、全局生效：llmChat（对话/低语/日记/评分/记忆抽取）优先读 config.localModel → config.chat；
+  // 决策层（decision）与离线层经 llmGateway 另读 config.llm 的本地端点。两边一起改，
+  // 否则会出现「面板调了新模型、对话里还是旧的」。
+  function applyGlobalModel(target, opts) {
+    const o = opts || {};
+    const base = String(o.baseURL || '').trim();
+    const model = String(o.model || '').trim();
+    if (!base) return { ok: false, error: '地址为空，未切换' };
+    const checked = validateBaseURL(base);
+    if (!checked.ok) return { ok: false, error: checked.error + '，未切换' };
+    const out = { ok: true, target, baseURL: checked.url, model, changed: [], notes: [] };
+    if (target === 'chat') {
+      const keepKey = String((config.chat && config.chat.apiKey) || '');
+      config.chat = Object.assign({}, config.chat, {
+        baseURL: base, apiKey: String(o.apiKey || '') || keepKey, model,
+      });
+      delete config.localModel;  // 显式切云端：本地不再截胡（与「存为默认」同一语义）
+      // 网关侧只同步 base/model：磁盘上的 cloudKey 是密文，网关读不到明文密钥，
+      // 所以换了主机必须清掉旧 cloudKey，否则会把旧主机的密钥发给新主机。
+      const oldCloudBase = String((config.llm && config.llm.cloudBase) || '');
+      config.llm = Object.assign({}, config.llm, { cloudBase: base, cloudModel: model });
+      if (oldCloudBase && oldCloudBase !== base) {
+        delete config.llm.cloudKey;
+        out.notes.push('云端主机变了，已清掉网关侧的旧密钥，避免串用别家的 Key');
+      }
+      out.changed.push('对话、低语、日记、B 站评分、记忆抽取（统一读 config.chat）');
+      out.notes.push('思维层（decision）按 V2.0 约束只走本地端点，不会跟着上云');
+    } else {
+      const file = o.file && /\.gguf$/i.test(String(o.file)) && fs.existsSync(String(o.file)) ? String(o.file) : '';
+      config.localModel = { baseURL: checked.url, model, file };
+      config.llm = Object.assign({}, config.llm, { localBase: checked.url, localModel: model });
+      out.changed.push('对话、低语、日记、B 站评分（优先走 config.localModel）');
+      out.changed.push('思维层 / 离线层（llmGateway 的本地端点已指向新服务）');
+    }
+    saveConfig();
+    v1Audit('model-switched', target + ' ' + model + ' @ ' + checked.url);
+    const view = sanitizeConfig(config);
+    try {
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (!w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) w.webContents.send('config:changed', view);
+      }
+    } catch (_) {}
+    return out;
+  }
   ipcMain.handle('opt:chat:api', async (_e, c) => {
     const cfg = config.chat || {};
     const fromPanel = String((c && c.apiKey) || '');
-    return llmRequest(
-      (c && c.baseURL) || cfg.baseURL,
-      fromPanel && fromPanel !== '***' ? fromPanel : cfg.apiKey,
-      (c && c.model) || cfg.model,
-      FOUR_NATURE_PROMPT
-    );
+    const baseURL = (c && c.baseURL) || cfg.baseURL;
+    const apiKey = fromPanel && fromPanel !== '***' ? fromPanel : cfg.apiKey;
+    const model = (c && c.model) || cfg.model;
+    const r = await llmRequest(baseURL, apiKey, model, FOUR_NATURE_PROMPT);
+    // 调用成功即切换为全局模型（面板可关掉这个勾）；失败不写配置，避免坏配置把全局搞挂
+    if (r && r.ok && !(c && c.apply === false)) {
+      r.applied = applyGlobalModel('chat', { baseURL, apiKey, model });
+    }
+    return r;
   });
   // 记住本次选用的本地模型：对话页/低语/日记据此走本地服务，重启后仍然有效。
   function rememberLocal(file, baseURL) {
@@ -2820,8 +2938,14 @@ ipcMain.handle('env:info', () => ({
   ipcMain.handle('opt:chat:local', async (_e, c) => {
     const conn = await localModel.ensureConnected({ baseURL: c && c.baseURL, model: c && c.model, explicit: true });
     if (!conn.ok) return { ok: false, error: '本地模型未就绪：' + (conn.error || '') };
-    rememberLocal(conn.autoStarted || (/\.gguf$/i.test(String(c && c.model || '')) ? c.model : ''), conn.baseURL);
-    return llmRequest(conn.baseURL, '', conn.model, FOUR_NATURE_PROMPT);
+    const gguf = conn.autoStarted || (/\.gguf$/i.test(String(c && c.model || '')) ? c.model : '');
+    rememberLocal(gguf, conn.baseURL);
+    const r = await llmRequest(conn.baseURL, '', conn.model, FOUR_NATURE_PROMPT);
+    // 调用成功即切换为全局模型：对话/低语/日记/评分改走这台本地服务，决策层端点同指
+    if (r && r.ok && !(c && c.apply === false)) {
+      r.applied = applyGlobalModel('local', { baseURL: conn.baseURL, model: conn.model, file: gguf });
+    }
+    return r;
   });
   ipcMain.handle('opt:model:scan', () => ({ ok: true, models: scanGguf() }));
   // 探测即自动连接：服务离线时扫描本机 GGUF、关掉其它模型、启动所选模型并连上。
@@ -2888,6 +3012,10 @@ ipcMain.handle('env:info', () => ({
     } else if (lm.file && fs.existsSync(String(lm.file))) {
       out.actual = { provider: 'local-file', model: shortName(lm.file), baseURL: lm.baseURL || '',
         reason: '已选用本地 GGUF，下次调用会自动拉起' };
+    } else if (lm.model && lm.baseURL) {
+      // 方式二「直接调用」切过来的服务（不一定是本机 GGUF）：如实说现在指向它
+      out.actual = { provider: 'local-service', model: lm.model, baseURL: lm.baseURL,
+        reason: '对话优先走这台本地/局域网服务；服务离线才退回云端配置' };
     } else if (chat.apiKey && chat.baseURL) {
       out.actual = { provider: 'chat-api', model: chat.model || '（未填模型名）', baseURL: chat.baseURL,
         reason: '本地模型不可用，走「方式一」API 配置' };
@@ -2955,7 +3083,7 @@ ipcMain.handle('env:info', () => ({
     const TOP_ALLOW = new Set(['pets', 'schedule', 'mind', 'http', 'whisperIntervalSec', 'llm', 'memory', 'autostart']);
     const MIND_ALLOW = new Set(['enabled', 'useModel', 'vecRecall', 'thetaVal', 'quietFactor', 'intervalSec',
       'speakPerHour', 'selfRepeatMin', 'wakeTime', 'bedtime']);
-    const LLM_ALLOW = new Set(['mode', 'localBase', 'localModel', 'cloudBase', 'cloudModel',
+    const LLM_ALLOW = new Set(['mode', 'localBase', 'localModel', 'localKey', 'cloudBase', 'cloudModel',
       'budgetOffline', 'timeout', 'allowedHosts']);
     const MIND_LIMITS = {
       thetaVal: [0.2, 0.8], quietFactor: [0, 1], intervalSec: [5, 3600],

@@ -1012,6 +1012,8 @@ async function loadCloudCfg() {
   } catch (_) {}
   const llm = (c && c.llm) || {};
   if ($('llmMode')) $('llmMode').value = llm.mode || 'auto';
+  if ($('llmLocalBase')) $('llmLocalBase').value = llm.localBase || '';
+  if ($('llmLocalModel')) $('llmLocalModel').value = llm.localModel || '';
   if ($('cloudBase')) $('cloudBase').value = llm.cloudBase || '';
   if ($('cloudModel')) $('cloudModel').value = llm.cloudModel || '';
   if ($('budgetOffline')) $('budgetOffline').value = llm.budgetOffline != null ? llm.budgetOffline : 8;
@@ -1030,6 +1032,8 @@ async function loadCloudCfg() {
 if ($('llmSave')) $('llmSave').addEventListener('click', async () => {
   const llm = {
     mode: $('llmMode') ? $('llmMode').value : 'auto',
+    localBase: $('llmLocalBase') ? $('llmLocalBase').value.trim() : '',
+    localModel: $('llmLocalModel') ? $('llmLocalModel').value.trim() : '',
     cloudBase: $('cloudBase') ? $('cloudBase').value.trim() : '',
     cloudModel: $('cloudModel') ? $('cloudModel').value.trim() : '',
     budgetOffline: Number($('budgetOffline') && $('budgetOffline').value) || 8,
@@ -1143,15 +1147,119 @@ $('pAdd').addEventListener('click', async () => {
   await renderPresets();
 });
 
+// === 调用返回参数（只读展示，不参与任何业务判断）===
+const META_HINT = '<div class="hint" style="margin:0;grid-column:1/-1">点「调用」后，这里逐项显示模型返回的参数：HTTP 状态、耗时、请求/返回模型名、token 用量、finish_reason、请求 ID，以及可展开的原始 JSON。</div>';
+const fmtInt = (n) => (n === null || n === undefined || n === '' || Number.isNaN(Number(n))) ? '—' : String(Number(n));
+const fmtMs = (ms) => (!ms || ms < 0) ? '—' : (ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms + ' ms');
+function resetModelMeta() {
+  if (!$('mMetaGrid')) return;
+  $('mMetaGrid').innerHTML = META_HINT;
+  const tag = $('mMetaTag');
+  tag.className = 'opt-badge'; tag.textContent = '未调用';
+  $('mMetaTime').textContent = '';
+  $('mMetaRaw').textContent = '';
+  $('mMetaRawWrap').hidden = true;
+  $('mMetaRawWrap').open = false;
+}
+function renderModelMeta(r) {
+  const grid = $('mMetaGrid');
+  if (!grid) return;
+  const m = (r && r.meta) || {};
+  const ok = !!(r && r.ok);
+  const tag = $('mMetaTag');
+  tag.className = 'opt-badge ' + (ok ? 'ok' : 'bad');
+  tag.textContent = ok ? '成功' : '失败';
+  $('mMetaTime').textContent = new Date().toLocaleTimeString('zh-CN');
+  const u = (m.usage && typeof m.usage === 'object') ? m.usage : null;
+  const rows = [];
+  const kv = (k, v, cls, full) => rows.push('<div class="mm-kv' + (full ? ' full' : '') + '">' +
+    '<span class="k">' + esc(k) + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + esc(v == null || v === '' ? '—' : v) + '</span></div>');
+  kv('HTTP 状态', m.httpStatus || (ok ? 200 : '—'), ok ? 'num' : 'bad');
+  kv('耗时', fmtMs(m.latencyMs), 'num');
+  if (m.notSent) kv('是否发出', '未发出（本地校验拦截）', 'bad', true);
+  kv('请求模型', m.model);
+  kv('返回模型', m.returnedModel);
+  if (u) {
+    kv('输入 tokens', fmtInt(u.prompt_tokens), 'num');
+    kv('输出 tokens', fmtInt(u.completion_tokens), 'num');
+    kv('合计 tokens', fmtInt(u.total_tokens), 'num');
+    const rt = u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens;
+    if (rt !== null && rt !== undefined) kv('其中推理 tokens', fmtInt(rt), 'num');
+    const hit = u.prompt_cache_hit_tokens, miss = u.prompt_cache_miss_tokens;
+    if (hit !== undefined || miss !== undefined) kv('缓存命中 / 未命中', fmtInt(hit) + ' / ' + fmtInt(miss), 'num');
+  } else {
+    kv('token 用量', ok ? '接口未返回 usage' : '—');
+  }
+  kv('finish_reason', m.finishReason);
+  kv('回复字数', ok ? String(m.replyChars || 0) : '—', 'num');
+  kv('created', m.createdAt ? new Date(m.createdAt * 1000).toLocaleString('zh-CN') : '—');
+  kv('请求 ID', m.requestId, '', true);
+  kv('响应 id', m.id, '', true);
+  kv('端点', m.url, '', true);
+  if (!ok) kv('错误', (r && r.error) || m.error, 'bad', true);
+  grid.innerHTML = rows.join('');
+  // 白名单拦截（https 主机未显式允许）：给一个「允许并重试」，避免用户以为是自己填错了
+  if (r && r.needAllowHost) {
+    const box = document.createElement('div');
+    box.className = 'mm-allow';
+    box.innerHTML = '<span>该 https 主机不在本地白名单里，请求没发出去。允许后写入配置并留审计，再自动重试。</span>' +
+      '<button class="plain" data-allowhost="' + esc(r.needAllowHost) + '">允许 ' + esc(r.needAllowHost) + ' 并重试</button>';
+    grid.appendChild(box);
+  }
+  // 调用成功后的全局切换结果：说清楚「换了什么」「哪些功能跟着换」「哪儿没跟着换」
+  if (r && r.applied) {
+    const ap = r.applied;
+    const box = document.createElement('div');
+    box.className = 'mm-applied' + (ap.ok ? '' : ' bad');
+    box.innerHTML = ap.ok
+      ? '<b>已设为全局模型：' + esc(ap.model || '（服务默认）') + '</b> <span class="dim">@ ' + esc(ap.baseURL || '') + '</span><br>' +
+        '影响：' + esc((ap.changed || []).join('；')) +
+        ((ap.notes || []).length ? '<br><span class="dim">注意：' + esc((ap.notes || []).join('；')) + '</span>' : '')
+      : '<b>未能设为全局模型：' + esc(ap.error || '未知原因') + '</b>';
+    grid.appendChild(box);
+  }
+  const raw = $('mMetaRaw'), wrap = $('mMetaRawWrap');
+  if (m.raw) { raw.textContent = m.raw; wrap.hidden = false; }
+  else { raw.textContent = ''; wrap.hidden = true; wrap.open = false; }
+}
+if ($('mMetaClear')) $('mMetaClear').addEventListener('click', resetModelMeta);
+// 白名单拦截后的「允许该主机并重试」：命中 #mMetaGrid 上的 data-allowhost 按钮
+if ($('mMetaGrid')) $('mMetaGrid').addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-allowhost]');
+  if (!b) return;
+  const host = b.dataset.allowhost;
+  b.disabled = true;
+  b.textContent = '正在允许…';
+  let a;
+  try { a = await petApi.allowChatHost(host); } catch (err) { a = { ok: false, error: String((err && err.message) || err) }; }
+  if (!a || !a.ok) {
+    b.disabled = false;
+    b.textContent = '允许 ' + host + ' 并重试';
+    $('mOut').textContent = '允许失败：' + ((a && a.error) || '未知错误');
+    return;
+  }
+  $('mOut').textContent = '已允许 ' + host + '，正在重试…';
+  await modelApiCall();
+});
+
 // === 模型调用（原独立选项窗口，已并入面板）===
 async function modelApiCall() {
   $('mOut').textContent = '调用中…';
-  const r = await petApi.chatApi({
-    baseURL: $('mBase').value.trim(), apiKey: $('mKey').value.trim(),
-    model: $('mModel').value.trim(),
-  });
+  $('mMetaTag').className = 'opt-badge busy';
+  $('mMetaTag').textContent = '调用中…';
+  let r;
+  try {
+    r = await petApi.chatApi({
+      baseURL: $('mBase').value.trim(), apiKey: $('mKey').value.trim(),
+      model: $('mModel').value.trim(),
+      apply: !!($('mApply') && $('mApply').checked),
+    });
+  } catch (e) {
+    r = { ok: false, error: String((e && e.message) || e), meta: {} };
+  }
   $('mOut').textContent = '';
   $('mResult').textContent = r.ok ? (r.text || '（空回复）') : ('失败：' + (r.error || ''));
+  renderModelMeta(r);
 }
 $('mCall').addEventListener('click', modelApiCall);
 $('mSave').addEventListener('click', async () => {
@@ -1203,11 +1311,18 @@ $('mLocalStop').addEventListener('click', async () => {
 });
 $('mLocalCall').addEventListener('click', async () => {
   $('mLocalOut').textContent = '调用中…（必要时会自动切换并启动所选模型）';
-  const r = await petApi.chatLocal({
-    baseURL: $('mLocalUrl').value.trim(), model: $('mLocalModel').value.trim(),
-  });
+  let r;
+  try {
+    r = await petApi.chatLocal({
+      baseURL: $('mLocalUrl').value.trim(), model: $('mLocalModel').value.trim(),
+      apply: !!($('mLocalApply') && $('mLocalApply').checked),
+    });
+  } catch (e) {
+    r = { ok: false, error: String((e && e.message) || e), meta: {} };
+  }
   $('mLocalOut').textContent = '';
   $('mResult').textContent = r.ok ? (r.text || '（空回复）') : ('失败：' + (r.error || ''));
+  renderModelMeta(r);
 });
 
 // === 当前调用的模型（只读）===

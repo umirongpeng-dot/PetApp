@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('petApi', {
   whisperInterval: () => ipcRenderer.invoke('whisper:interval'),
   // 模型调用 / 测试（已并入主面板）
   chatApi: (req) => ipcRenderer.invoke('opt:chat:api', req),
+  allowChatHost: (host) => ipcRenderer.invoke('opt:chat:allow-host', host),
   saveChat: (cfg) => ipcRenderer.invoke('opt:chat:save', cfg),
   presetList: () => ipcRenderer.invoke('opt:preset:list'),
   presetSave: (p) => ipcRenderer.invoke('opt:preset:save', p),
