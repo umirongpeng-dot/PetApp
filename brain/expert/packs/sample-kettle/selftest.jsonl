@@ -1,0 +1,8 @@
+{"turns":[{"q":"水壶有水垢怎么清？","expect":"kettle.limescale"}],"note":"基本命中"}
+{"turns":[{"q":"电水壶结垢了咋办","expect":"kettle.limescale"}],"note":"同义词展开"}
+{"turns":[{"q":"水壶有水垢怎么清？"},{"q":"那要多久呢？","expect":"kettle.limescale"}],"note":"话题继承+追问"}
+{"turns":[{"q":"我叫什么名字？","expect":"ABSTAIN"}],"note":"形近反义疑问句"}
+{"turns":[{"q":"今天天气怎么样？","expect":"ABSTAIN"}],"note":"必须弃权交回模型"}
+{"turns":[{"q":"帮我看看B站","expect":"ABSTAIN"}],"note":"工具意图负例，必填"}
+{"turns":[{"q":"不要除垢","expect":"ABSTAIN"}],"note":"CANCEL veto（词在包、机制在框架）"}
+{"turns":[{"q":"不要白醋","expect":"kettle.limescale","text":"柠檬酸"}],"note":"VARIANTS 分支，不误触 CANCEL"}

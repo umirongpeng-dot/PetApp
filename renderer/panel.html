@@ -2,7 +2,8 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>桌宠面板</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' http://127.0.0.1:* https:; media-src 'self'" />
+    <title>桌宠面板（读取版本中…）</title>
     <style>
       body { margin: 0; font: 13px/1.5 'Microsoft YaHei', sans-serif; color: #223; background: #f7f9fc; }
       header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #dde3ec; }
@@ -121,14 +122,16 @@
       <button data-tab="mind">内心</button>
       <button data-tab="settings">设置</button>
       <button data-tab="model">模型</button>
+      <button data-tab="bili" data-bili-inject="tab">B站</button>
       <button data-tab="test">测试</button>
+      <span id="appVersion" class="hint" style="margin-left:6px;white-space:nowrap">版本读取中…</span>
       <button id="close" style="margin-left:auto">关闭</button>
     </header>
     <main>
       <section id="chat">
         <div id="messages"></div>
         <div class="row"><input id="chatInput" type="text" placeholder="跟宠物说点什么…" /><button id="send" class="primary">发送</button></div>
-        <div class="hint">需要先在「设置」里填 OpenAI 兼容接口的 Base URL、API Key 和模型名。</div>
+        <div class="hint">可在「模型」页选用本地 GGUF 直接对话（无需 API Key）；OpenAI 兼容接口的基础地址（Base URL）、接口密钥（API Key）和模型名也统一在「模型」页维护。</div>
       </section>
       <section id="todo">
         <div class="row"><input id="todoText" type="text" placeholder="要做什么？" /><input id="todoDue" type="datetime-local" /><button id="addTodo" class="primary">添加</button></div>
@@ -181,7 +184,7 @@
           <label class="field"><span>名字（必填 · 身份字段；改名不重抽，成长补位时作种子）</span>
             <input id="psName0" type="text" placeholder="如：小蟹" />
           </label>
-          <label class="field"><span>出生日期（必填 · 年月日，初始特质的抽取种子；同生日必得同一性格）</span>
+          <label class="field"><span>出生日期（必填 · 年月日，初始特质的抽取种子；种子 = 出生日期 + 实例暗记，同生日也可能不同）</span>
             <input id="psBirth" type="date" />
           </label>
           <div class="row">
@@ -191,10 +194,10 @@
           </div>
           <label class="field"><span>宿主自选 1 个特质（限二级库内：可点名，也可让系统池内随机）</span>
             <div class="row"><input id="psKeyword" type="text" placeholder="如：和气、好奇、恋安逸" /><button id="psSearch" class="plain">检索</button></div>
-            <select id="psHostTrait" style="width:100%;margin-top:5px"><option value="">（不选，只按生日抽 3 个）</option><option value="random">池内随机挑一个</option></select>
+            <select id="psHostTrait" style="width:100%;margin-top:5px"><option value="">（不选，只按种子抽 3 个）</option><option value="random">池内随机挑一个</option></select>
           </label>
           <button id="psGenerate" class="primary">生成并固化</button>
-          <div class="hint">出生日期作种子在二级库内确定性抽 3 个 + 宿主自选 1 个 = 初始 4 槽（上限 9）。模型只补「说话风格 + 情绪基调」；特质不由模型决定。姓名改为成长中新增性格的赋权种子。</div>
+          <div class="hint">出生日期 + 实例暗记作种子，在发牌池内确定性抽 3 个 + 宿主自选 1 个 = 初始 4 槽（上限 9）。模型只补「说话风格 + 情绪基调」；特质不由模型决定。姓名不参与首次抽牌，只影响销账补位时的候选权重。</div>
         </div>
         <div id="psBody" style="display:none;margin-top:10px">
           <div style="padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
@@ -203,12 +206,12 @@
               <input id="psName" type="text" style="flex:1" />
               <button id="psSetName" class="primary">保存</button>
             </div>
-            <div class="hint" style="margin-top:2px">改名只改称呼，<b>不会重抽特质</b>——名字仅在首次生成时作种子。</div>
+            <div class="hint" style="margin-top:2px">改名只改称呼，<b>不会重抽特质</b>——名字不参与首次抽牌，只影响销账补位时的候选权重。</div>
             <div id="psTraits" style="margin-top:10px"></div>
             <div id="psMeta" class="hint"></div>
           </div>
           <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
-            <div style="font-weight:500;margin-bottom:6px">二级库（命名固化，历史修正只在此池内补位）</div>
+            <div style="font-weight:500;margin-bottom:6px">发牌池（冻结根 + 已登记派生词，销账补位只在此池内取）</div>
             <div id="psPool" class="hint" style="max-height:none;overflow:visible"></div>
           </div>
           <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
@@ -283,16 +286,16 @@
         <div style="margin-top:10px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div style="font-weight:500;margin-bottom:6px">权重公式 · 手动调整</div>
           <div class="hint" style="line-height:1.7;margin-bottom:6px">
-            衰减 = clamp(-2 × 时距(小时) ÷ 半衰期, decayCap, 0)；A = 1 + 衰减；B = 初始权重 × A；<br>
-            近期加分 = min(recentCap, 窗口内使用次数 × recentStep) × 初始权重；最终权重 = B + 近期加分 + 硬加权；<br>
-            遗忘判定：B + 近期加分 &lt; forgetK × 初始权重；白/灰名单召回偏置 ±biasCap。
+            衰减 = 限幅（clamp）(-2 × 时距(小时) ÷ 半衰期, 衰减上限（decayCap）, 0)；A = 1 + 衰减；B = 初始权重 × A；<br>
+            近期加分 = 取小（min）(近期上限（recentCap）, 窗口内使用次数 × 近期步长（recentStep）) × 初始权重；最终权重 = B + 近期加分 + 硬加权；<br>
+            遗忘判定：B + 近期加分 &lt; 遗忘系数（forgetK）× 初始权重；白/灰名单召回偏置 ±偏置上限（biasCap）。
           </div>
           <div class="row" style="flex-wrap:wrap">
-            <label>decayCap <input id="fDecayCap" type="number" step="0.1" style="width:64px" /></label>
-            <label>forgetK <input id="fForgetK" type="number" step="0.1" style="width:64px" /></label>
-            <label>recentStep <input id="fRecentStep" type="number" step="0.05" style="width:64px" /></label>
-            <label>recentCap <input id="fRecentCap" type="number" step="0.1" style="width:64px" /></label>
-            <label>biasCap <input id="fBiasCap" type="number" step="0.05" style="width:64px" /></label>
+            <label>衰减上限（decayCap）<input id="fDecayCap" type="number" step="0.1" style="width:64px" /></label>
+            <label>遗忘系数（forgetK）<input id="fForgetK" type="number" step="0.1" style="width:64px" /></label>
+            <label>近期步长（recentStep）<input id="fRecentStep" type="number" step="0.05" style="width:64px" /></label>
+            <label>近期上限（recentCap）<input id="fRecentCap" type="number" step="0.1" style="width:64px" /></label>
+            <label>偏置上限（biasCap）<input id="fBiasCap" type="number" step="0.05" style="width:64px" /></label>
           </div>
           <div class="row" style="margin-top:6px">
             <button id="fPreview" class="plain">预览影响</button>
@@ -319,12 +322,12 @@
           </div>
           <div class="mind-card">
             <div class="mind-num" id="mindEnergy">—</div>
-            <div class="mind-label">精力（floor <span id="mindFloor">—</span>，<span id="mindPhase">—</span>）</div>
+            <div class="mind-label">精力（下限（floor）<span id="mindFloor">—</span>，<span id="mindPhase">—</span>）</div>
             <div class="bar" id="mindEnergyBar"><i></i></div>
           </div>
           <div class="mind-card">
             <div class="mind-num" id="mindMental">—</div>
-            <div class="mind-label">此刻心情（valence <span id="mindValence">—</span>）</div>
+            <div class="mind-label">此刻心情（效价（valence）<span id="mindValence">—</span>）</div>
             <div class="hint" id="mindMentalNote" style="margin-top:4px;font-size:11px;line-height:1.5"></div>
           </div>
           <div class="mind-card">
@@ -332,10 +335,20 @@
             <div class="mind-label">显著性（闸门 <span id="mindGate">—</span>）</div>
           </div>
         </div>
+        <details id="mindRelBox" style="margin-top:8px;padding:8px 10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
+          <summary style="cursor:pointer;font-weight:500;font-size:13px">
+            关系账本（M）· 我们之间 <span class="hint" style="font-weight:400">（折叠只读，默认不常驻）</span>
+          </summary>
+          <div id="mindRel" class="hint" style="margin-top:8px;font-size:12px;line-height:1.7">读取中…</div>
+          <div class="row" style="margin-top:6px">
+            <button id="mindRelRefresh" class="plain">刷新</button>
+            <button id="mindRelClear" class="plain">一键清空</button>
+          </div>
+        </details>
         <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div class="mind-kv">
-            <span>空闲 <b id="mindIdle">—</b> h</span>
-            <span>开口速率 <b id="mindRate">—</b> 次/h</span>
+            <span>空闲 <b id="mindIdle">—</b> 小时（h）</span>
+            <span>开口速率 <b id="mindRate">—</b> 次/小时（h）</span>
             <span>特质计数 话多<b id="mindC1">0</b>/话少<b id="mindC2">0</b>/活泼<b id="mindC3">0</b></span>
             <span>作息 <b id="mindSeg">—</b></span>
             <span id="mindKvExtra" style="flex-basis:100%">—</span>
@@ -357,8 +370,11 @@
           <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0">
             <input id="mindUseModel" type="checkbox" style="flex:none" /><span style="margin:0">前额叶调用模型（关掉=纯规则裁决）</span>
           </label>
+          <label class="field" style="display:flex;align-items:center;gap:8px;margin:4px 0">
+            <input id="mindVecRecall" type="checkbox" style="flex:none" /><span style="margin:0">记忆向量召回（本地模型，离线；关掉=纯词表召回）</span>
+          </label>
           <div class="row" style="margin-top:6px">
-            <label class="field" style="flex:1"><span>θ_val 情绪线</span><input id="mindTheta" type="number" step="0.05" min="0.1" max="1" /></label>
+            <label class="field" style="flex:1"><span>情绪阈值（θ_val）线</span><input id="mindTheta" type="number" step="0.05" min="0.1" max="1" /></label>
             <label class="field" style="flex:1"><span>安静系数</span><input id="mindQuiet" type="number" step="0.1" min="0.1" max="2" /></label>
             <button id="mindSaveCfg" class="plain">保存</button>
           </div>
@@ -366,11 +382,11 @@
         </div>
         <div style="margin-top:8px;padding:10px;background:#fff;border:1px solid #dde3ec;border-radius:8px">
           <div class="row" style="align-items:center;margin-bottom:6px">
-            <strong style="font-size:14px">θ_val 校准</strong>
+            <strong style="font-size:14px">情绪阈值（θ_val）校准</strong>
             <button id="calRefresh" class="plain" style="margin-left:auto">重新分析</button>
           </div>
           <div class="hint" style="line-height:1.6">
-            情绪路阈值 |valence|/θ_val ≥ 1 才过闸。按真实心情采样的分位数定阈值，排除平静与话题样本。
+            情绪路阈值 |效价（valence）|/情绪阈值（θ_val）≥ 1 才过闸。按真实心情采样的分位数定阈值，排除平静与话题样本。
           </div>
           <div id="calStats" class="hint" style="margin:6px 0;line-height:1.7">加载中…</div>
           <div class="row">
@@ -385,7 +401,7 @@
           <div class="row" style="margin-bottom:6px">
             <select id="biasKind" style="width:88px;flex:none"><option value="white">白名单</option><option value="gray">灰名单</option></select>
             <input id="biasTag" type="text" placeholder="关键词或标签，如：花生" style="flex:1" />
-            <input id="biasTtl" type="number" min="1" placeholder="TTL(小时)" style="width:96px;flex:none" />
+            <input id="biasTtl" type="number" min="1" placeholder="存活时间（TTL，小时）" style="width:96px;flex:none" />
             <button id="biasAdd" class="primary">添加</button>
           </div>
           <div id="biasList" class="hint" style="max-height:none;overflow:visible">（无名单项）</div>
@@ -415,59 +431,133 @@
           </label>
           <div id="envOut" class="hint"></div>
         </div>
-        <label class="field"><span>显示宽度（px，高度按 16:9）</span><input id="petSize" type="number" min="160" max="600" /></label>
+        <label class="field"><span>显示宽度（像素（px），高度按 16:9）</span><input id="petSize" type="number" min="160" max="600" /></label>
         <label class="field"><span>固定在原地（不漫游）</span><input id="petFixed" type="checkbox" /></label>
-        <label class="field"><span>模型 Base URL</span><input id="baseURL" type="text" /></label>
-        <label class="field"><span>API Key</span><input id="apiKey" type="password" /></label>
-        <label class="field"><span>模型名</span><input id="model" type="text" /></label>
+        <!-- 模型配置统一在「模型」页：Base URL / API Key / 模型名 / 云端配置均在那里维护 -->
         <label class="field"><span>本地 HTTP API 端口</span><input id="httpPort" type="number" min="1024" max="65535" /></label>
         <label class="field"><span>启用本地 HTTP API</span><input id="httpEnabled" type="checkbox" /></label>
         <div class="row" style="margin-top:12px">
           <button id="save" class="primary">保存设置</button>
-          <button id="addPet" class="plain">添加一只宠物</button>
-          <button id="removePet" class="plain">删除当前宠物</button>
+          <!-- V1.0-deprecated：多宠物遗留入口，保留 DOM 供旧脚本兼容，功能不再维护 -->
+          <button id="addPet" class="plain" hidden data-uiadd-legacy-pets data-deprecated="V1.0-deprecated">添加一只宠物</button>
+          <button id="removePet" class="plain" hidden data-uiadd-legacy-pets data-deprecated="V1.0-deprecated">删除当前宠物</button>
+          <div class="hint" data-uiadd-legacy-pets data-deprecated="V1.0-deprecated">V1.0-deprecated：多宠物为实验功能，人格 / 记忆 / 思维层目前是全局单实例，已隐藏。</div>
         </div>
         <div id="status" class="hint"></div>
       </section>
       <section id="model">
+        <div class="opt-card" id="brainGrowth">
+          <h3>出厂 / 换脑生长 · 模型贡献度</h3>
+          <div class="hint" style="margin-bottom:6px">
+            默认 <b>template</b>（模板降级）。本机真端点跑一次 regrow 后变为 <b>model</b>；
+            数值 δ 以 g0 为参考一次固化、带 brainId / modelMeta，运行期只读。
+          </div>
+          <div class="row"><button id="bgRefresh" class="plain">刷新状态</button>
+            <span id="bgOut" class="hint">未读取</span></div>
+          <!-- v0.8.5 决定 B：主读数（可重标 2 张）与资产全景（5 张）并列，不混成一个数 -->
+          <div id="bgModel" class="hint" style="margin-top:4px">source / model / deviation 显示在这里。</div>
+          <div class="hint" style="margin-top:2px">主读数只算可被模型重标的表；资产全景含冻结基表等永不重标项。</div>
+          <div id="bgMeta" class="opt-out">source / contribution / deviation 显示在这里。</div>
+          <!-- v0.8.6：真模型重跑必须由宿主点一下，绝不自动触发 -->
+          <div class="row" style="margin-top:6px"><button id="bgRegrow" class="plain">出厂 / 换脑重跑</button>
+            <span id="bgRegrowOut" class="hint">需本机本地模型端点可达；点前请确认。</span></div>
+        </div>
         <div class="opt-card">
           <h3>模型预设 · 一键切换</h3>
           <div class="hint" style="margin-bottom:6px">保存多套模型配置，点「切换」即可立即生效，无需重启。当前：<b id="pCurrent">—</b></div>
           <div id="pList"></div>
           <div class="row">
-            <label class="opt-field">名称<input id="pName" type="text" placeholder="如：本地 / DeepSeek" /></label>
+            <label class="opt-field">名称<input id="pName" type="text" placeholder="如：本地 / 深度求索（DeepSeek）" /></label>
             <button id="pAdd" class="primary">保存当前为预设</button>
           </div>
-          <div class="hint" style="margin-top:4px">「保存当前为预设」会抓取下方「方式一」里填的 Base URL / 模型名 / API Key。</div>
+          <div class="hint" style="margin-top:4px">「保存当前为预设」会抓取下方「方式一」里填的 基础地址（Base URL）/ 模型名 / 接口密钥（API Key）。</div>
         </div>
         <div class="opt-card">
-          <h3>方式一 · API 密钥调用</h3>
+          <h3>方式一 · 接口密钥（API Key）调用</h3>
           <div class="row">
-            <label class="opt-field">Base URL<input id="mBase" type="text" placeholder="https://api.deepseek.com/v1" /></label>
+            <label class="opt-field">基础地址（Base URL）<input id="mBase" type="text" placeholder="https://api.deepseek.com/v1" /></label>
             <label class="opt-field">模型名<input id="mModel" type="text" placeholder="deepseek-chat" /></label>
           </div>
-          <div class="row"><label class="opt-field">API Key<input id="mKey" type="password" placeholder="留空则用已保存配置" /></label></div>
+          <div class="row"><label class="opt-field">接口密钥（API Key）<input id="mKey" type="password" placeholder="留空则用已保存配置" /></label></div>
           <div class="row"><button id="mCall" class="primary">调用</button><button id="mSave" class="plain">存为默认</button><span id="mOut" class="hint"></span></div>
         </div>
         <div class="opt-card">
+          <h3>云端 API（V1.0 · 仅离线层兜底）</h3>
+          <div class="hint" style="margin-bottom:6px">auto=本地优先、云端仅离线层兜底；local=只用本地；cloud=云端优先。云端必须 https，密钥经 IPC 保存且永不回显。</div>
+          <div class="row">
+            <label class="opt-field">模式<select id="llmMode"><option value="auto">auto（推荐）</option><option value="local">local</option><option value="cloud">cloud</option></select></label>
+            <label class="opt-field">云端 Base URL<input id="cloudBase" type="text" placeholder="https://api.example.com/v1" /></label>
+          </div>
+          <div class="row">
+            <label class="opt-field">云端模型名<input id="cloudModel" type="text" placeholder="模型 ID" /></label>
+            <label class="opt-field">每日离线层预算（次）<input id="budgetOffline" type="number" min="0" max="200" value="8" /></label>
+          </div>
+          <div class="row"><label class="opt-field">云端 API Key<input id="cloudKey" type="password" placeholder="留空表示沿用已保存密钥" autocomplete="off" /></label></div>
+          <div class="row"><button id="llmSave" class="primary">保存云端配置</button><span id="llmOut" class="hint"></span></div>
+          <div id="llmBudget" class="hint" style="margin-top:6px">预算读取中…</div>
+        </div>
+        <div class="opt-card">
           <h3>方式二 · 本地模型搜索器</h3>
-          <div class="hint" style="margin-bottom:6px">扫描常见目录的 gguf 模型，并探测本机已启动的 llama.cpp 服务（11434）。选中后可直接调用。</div>
-          <div class="row"><button id="mScan" class="primary">扫描本地模型</button><button id="mProbe" class="plain">探测服务</button><span id="mScanOut" class="hint"></span></div>
+          <div class="hint" style="margin-bottom:6px">扫描常见目录的模型文件（GGUF），自动探测本机本地模型服务（8080 / 8090）。点「选用」会关闭其它本地模型、启动所选模型并自动连接。</div>
+          <div class="row"><button id="mScan" class="primary">扫描本地模型</button><button id="mProbe" class="plain">探测服务</button><button id="mLocalStop" class="plain">停止本地模型</button><span id="mScanOut" class="hint"></span></div>
           <div id="mModels"></div>
-          <div class="row"><label class="opt-field">服务地址<input id="mLocalUrl" type="text" value="http://127.0.0.1:11434/v1" /></label><label class="opt-field">模型名（可选）<input id="mLocalModel" type="text" placeholder="自动取服务列表首个" /></label></div>
+          <div class="row"><label class="opt-field">服务地址<input id="mLocalUrl" type="text" value="http://127.0.0.1:8080/v1" /></label><label class="opt-field">模型名（可选）<input id="mLocalModel" type="text" placeholder="选择 GGUF 后自动填入，也可填服务里的模型名" /></label></div>
           <div class="row"><button id="mLocalCall" class="primary">直接调用</button><span id="mLocalOut" class="hint"></span></div>
         </div>
         <div class="opt-card"><h3>模型输出</h3><div id="mResult" class="opt-out">调用结果显示在这里。</div></div>
       </section>
       <section id="test">
+<!-- === EXPERT-TOGGLE BEGIN (panel.html) === -->
+<div class="opt-card">
+<h3>专家模式 · 阶段 2</h3>
+<div class="hint">打开后，简单问题由本地规则直接作答；关掉则整层不跑，完全交回本地模型。开关状态存进 config.json，重启仍生效。</div>
+<div class="row"><label class="field"><span>启用专家模式</span><input id="expertEnabled" type="checkbox" /></label><span id="expertOut" class="hint">读取中…</span></div>
+<div class="row"><button id="expertDiag" class="plain">专家自检 + 查看落账</button><button id="expertPets" class="plain">双桶不串验证</button></div>
+<div id="expertDetail" class="opt-out" style="white-space:pre-wrap">点上面的按钮看结果。</div>
+</div>
+<!-- === EXPERT-TOGGLE END (panel.html) === -->
+        <div class="opt-card" id="curModelCard">
+          <h3>当前调用的模型</h3>
+          <div class="hint" style="margin-bottom:6px">只读展示：现在真正在回话的是哪个模型。不写配置、不启动或停止任何进程。</div>
+          <div class="row"><button id="curModelRefresh" class="primary">刷新</button><span id="curModelOut" class="hint">读取中…</span></div>
+          <div id="curModelMain" class="opt-out">—</div>
+          <div id="curModelDetail" class="hint" style="margin-top:6px;white-space:pre-wrap"></div>
+        </div>
         <div class="opt-card">
-          <h3>单元测试（brain/ 目录，纯 Node）</h3>
+          <h3>单元测试（大脑（brain）/ 目录，纯 Node.js（Node））</h3>
           <div id="testList"></div>
           <div class="row"><button id="tRunAll" class="primary">全部跑一遍</button><span id="tOut" class="hint"></span></div>
         </div>
         <div class="opt-card"><h3>输出</h3><div id="tResult" class="opt-out">选择一项测试后结果显示在这里。</div></div>
       </section>
+      <section id="bili" data-bili-inject="section">
+        <div class="opt-card"><h3>B 站鲸鱼 · 逛站控制台</h3>
+        <div class="hint">登录 → 捞候选 → 看懂 → 评分 → 落库，全在这里。取数与登录在你本机执行；写评论/私信仍需单独确认，不在本页。</div></div>
+
+        <div class="opt-card"><h3>① 登录（扫码授权）</h3>
+        <div class="row"><span id="biliLoginStatus" class="hint">状态：检测中…</span> <span id="biliAccount" class="hint"></span></div>
+        <div class="row"><button id="biliLoginBtn" class="primary">弹二维码登录</button><button id="biliLoginCancel" class="plain">取消</button></div>
+        <div id="biliQrBox" style="display:none;text-align:center;padding:10px">
+          <img id="biliQrImg" alt="B站登录二维码" style="width:220px;height:220px;border:1px solid #dde3ec"/>
+          <div class="hint" id="biliQrHint">用 B 站 App 扫码，扫完点确认</div>
+        </div></div>
+
+        <div class="opt-card"><h3>② 捞候选 / 看懂一条</h3>
+        <div class="row"><button id="biliFeedBtn" class="plain">捞今日候选</button><span id="biliFeedOut" class="hint"></span></div>
+        <div id="biliFeedList" class="opt-out" style="max-height:180px;overflow:auto">点「捞今日候选」看今天能看什么。</div>
+        <div class="row" style="margin-top:8px"><input id="biliBvInput" placeholder="BV 号，如 BV1vQybzKEhr" style="width:230px"/><button id="biliFetchBtn" class="primary">看懂并评分</button><span id="biliFetchOut" class="hint"></span></div></div>
+
+        <div class="opt-card"><h3>③ 离线复算 / 本地模型 / 落库</h3>
+        <div class="hint">把②抓到的素材 JSON 贴进来可复算；也可以手动改素材再评分。</div>
+        <div class="row"><textarea id="biliInput" rows="6" style="width:100%" placeholder='素材 JSON（来自「看懂并评分」自动填入）'></textarea></div>
+        <div class="row"><button id="biliScore" class="plain">离线评分</button><button id="biliModel" class="plain">本地模型评分</button><button id="biliIngest" class="primary">写入记忆+日记</button><button id="biliSnap" class="plain">看快照</button></div>
+        <div class="row"><span id="biliOut" class="hint"></span><span id="biliModelOut" class="hint"></span><span id="biliIngestOut" class="hint"></span></div>
+        <div id="biliResult" class="opt-out">评分结果显示在这里。</div></div>
+      </section>
     </main>
     <script src="panel.js"></script>
+  <script src="bili-addon.js"></script>
+  <script src="ui-addons.js"></script>
+  <script src="ui-theme.js"></script>
   </body>
 </html>

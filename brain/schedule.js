@@ -9,10 +9,14 @@
 //   - 长休息(午休/放学后/就寝)：桌宠自主；宿主仅能强制「睡觉」+ 改就寝时间
 //   - 排课按「本地小时」为键，每天循环（像真实课程表）
 
+// v1.0：白名单同时兼容字符串与 {id}/{skillId} 对象，与 gate.listIds 同口径。
+const gate = require('./gate');
 const ACTION_MIN = 50;
 const REST_MIN = 10;
 const CYCLE_MIN = ACTION_MIN + REST_MIN; // 60
-const DEFAULT_BEDTIME = 21 * 60;
+// v1.0：默认就寝与 insula.DEFAULT_BED 统一为 23:00（1380 分钟）；require 不可用时回落字面量。
+let DEFAULT_BEDTIME = 1380;
+try { DEFAULT_BEDTIME = Number(require('./insula').DEFAULT_BED) || 1380; } catch (_) { /* 保持 1380 */ }
 const SCHOOL_START = 8 * 60;
 
 const DEFAULT_SKILLS = [
@@ -90,9 +94,10 @@ class Schedule {
 
   // 当前槽：index 为绝对槽号(供新鲜度)，hour 为本地小时(供排课)，phase 分上课/课间
   slotAt(ts = this.now()) {
-    const minutes = Math.floor(ts / 60000);
-    const index = Math.floor(minutes / this.cycleMin);
-    const m = this.localMinute(ts);
+    const m = this.localMinute(ts);   // v1.0：hour / phase 用本地分钟基准
+    // V3.0：index 原为 floor(m/cycleMin)，cycleMin=60 时等于 hour、每天 [0,23] 重置，
+    // pickSkill 的新鲜度跨天归零。改用跨天单调的绝对槽号（epoch 分钟）。
+    const index = Math.floor(Number(ts) / 60000 / this.cycleMin);
     const hour = Math.floor(m / 60);
     const into = m % 60;
     const phase = into < this.actionMin ? 'action' : 'rest';
@@ -108,7 +113,7 @@ class Schedule {
     return this.skills.find((s) => s.id === id) || null;
   }
 
-  /** 岛叶→行动层唯一接口：精力低时压低活泼类权重（能量<0.3 → 0.5） */
+  /** 岛叶→行动层接口：只把传入系数钳到 (0,1]；能量<0.3 时由调用方传 0.5 来压活泼组。 */
   setEnergyScale(v) {
     const n = Number(v);
     this.energyScale = Number.isFinite(n) && n > 0 ? Math.min(1, n) : 1;
@@ -180,6 +185,7 @@ class Schedule {
 
   // 选课：黑名单硬义务 > 白名单 > 偏好 > 新鲜度 + 最近去重 + 类别冷却
   pickSkill(index = this.slotAt().index) {
+    const whiteIds = new Set(gate.listIds(this.whitelist));
     const banned = new Set(this.blacklist.filter((b) => b.kind === 'ban').map((b) => b.skillId));
     const candidates = this.skills.filter((s) => !banned.has(s.id));
     if (!candidates.length) return null;
@@ -190,7 +196,7 @@ class Schedule {
 
     const weights = candidates.map((s) => {
       let w = 1;
-      if (this.whitelist.includes(s.id)) w *= 2.2;
+      if (whiteIds.has(s.id)) w *= 2.2;
       w *= 1 + (Number(this.preferences[s.id]) || 0);
       const last = this.lastUsed[s.id];
       const gap = last == null ? 6 : Math.max(0, index - last);

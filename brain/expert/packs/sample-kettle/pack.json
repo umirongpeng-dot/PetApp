@@ -1,0 +1,15 @@
+{
+  "id": "sample-kettle",
+  "name": "验收样例 · 水壶除垢",
+  "domain": "household",
+  "version": "1.0.0",
+  "framework": "^1.0",
+  "priority": 30,
+  "enabled": true,
+  "author": "framework",
+  "synonyms": "synonyms.txt",
+  "rules": ["rules/*.js"],
+  "selftest": "selftest.jsonl",
+  "conflictsWith": [],
+  "deps": []
+}

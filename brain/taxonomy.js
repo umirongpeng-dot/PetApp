@@ -89,18 +89,42 @@ const TOPICS = [
   { id: 'time', label: '时间', syn: ['点', '准时', '迟到', '来不及', '一会儿'] },
 ];
 
-/** 命中的规范化：小写 + 去掉空白，避免大小写/空格导致漏标 */
+/** 命中的规范化：中文场景不做大小写折叠，只去空白 */
 function norm(s) {
-  return String(s || '').toLowerCase().replace(/\s+/g, '');
+  return String(s || '').replace(/\s+/g, '');
+}
+
+/** 单字词白名单：仅这些允许参与子串命中，避免「考」命中「思考」这类误伤。 */
+const ALLOW_SHORT = Object.freeze(new Set([
+  '猫', '狗', '茶', '酒', '烟', '糖', '奶', '虾', '蟹', '药', '书', '钱', '胃', '眼', '牙',
+  // V1.0：恢复高频单字主题词（吃/睡/学/玩/聊/买/冷/热/痛/忘/累/烦等），
+  // 仍禁止「考」这类会误伤「思考」的泛字。
+  '吃', '喝', '睡', '学', '玩', '聊', '买', '冷', '热', '疼', '痛', '忘', '烦', '累', '爱', '困', '饿',
+]));
+const _prepared = new WeakMap();
+/** 预规范化词表：一次规范化 + 长度过滤，避免每次 hit 对每个 syn 重算 norm。 */
+function preparedOf(list) {
+  let p = _prepared.get(list);
+  if (!p) {
+    p = [];
+    for (const item of (Array.isArray(list) ? list : [])) {
+      const words = (Array.isArray(item.syn) ? item.syn : [])
+        .map(norm)
+        .filter((w) => w && (w.length >= 2 || ALLOW_SHORT.has(w)));
+      p.push({ label: item.label, words });
+    }
+    _prepared.set(list, p);
+  }
+  return p;
 }
 
 function hit(text, list) {
   const t = norm(text);
   if (!t) return [];
   const out = [];
-  for (const item of list) {
-    for (const w of item.syn) {
-      if (t.includes(norm(w))) { out.push(item.label); break; }
+  for (const item of preparedOf(list)) {
+    for (const w of item.words) {
+      if (t.includes(w)) { out.push(item.label); break; }
     }
   }
   return out;
@@ -144,4 +168,4 @@ function sameAbout(a, b) {
   return eHit / Math.max(ae.size, be.size) * 0.7 + tHit / Math.max(1, Math.min(at.size, bt.size)) * 0.3;
 }
 
-module.exports = { ENTITIES, TOPICS, tagOf, unionTags, sameAbout, norm };
+module.exports = { ENTITIES, TOPICS, tagOf, unionTags, sameAbout, norm, ALLOW_SHORT, preparedOf };

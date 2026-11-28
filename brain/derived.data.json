@@ -1,0 +1,231 @@
+{
+  "meta": {
+    "generatedAt": "2026-11-23T21:33:03.813Z",
+    "source": "model",
+    "baseParents": [
+      "talkative",
+      "calm",
+      "lively",
+      "emotional",
+      "playful",
+      "curious",
+      "gentle",
+      "restless",
+      "patient",
+      "witty",
+      "humorous",
+      "taciturn"
+    ],
+    "note": "出厂/换脑归类产物；δ 以 g0 为参考一次固化，运行期只读；阈值仍由代码钳制。",
+    "validated": 12,
+    "dropped": 0,
+    "brainId": "b_dfaa050af6e8",
+    "model": "qwen3.5-4b-q4_k_m.gguf",
+    "version": "v0.8.4",
+    "promptHash": "9a20c84aa2e02117",
+    "basedOn": "g0=0.50",
+    "deviation": 0.065,
+    "deltas": {
+      "calm": 0.08,
+      "playful": -0.05
+    }
+  },
+  "rows": [
+    {
+      "id": "d_talkative_01",
+      "label": "爱唠嗑",
+      "parent": "talkative",
+      "axis": "talk",
+      "grade": "mid",
+      "conflicts": [
+        "talkative",
+        "humorous"
+      ],
+      "synonyms": [
+        "爱聊天",
+        "嘴不停",
+        "话篓子"
+      ]
+    },
+    {
+      "id": "d_talkative_02",
+      "label": "爱接话",
+      "parent": "talkative",
+      "axis": "talk",
+      "grade": "weak",
+      "conflicts": [
+        "talkative",
+        "witty"
+      ],
+      "synonyms": [
+        "搭话快",
+        "爱搭腔",
+        "接得快"
+      ]
+    },
+    {
+      "id": "d_calm_03",
+      "label": "慢半拍",
+      "parent": "calm",
+      "axis": "calm",
+      "grade": "mid",
+      "conflicts": [
+        "calm",
+        "patient"
+      ],
+      "synonyms": [
+        "不慌不忙",
+        "反应慢一点",
+        "稳得住"
+      ],
+      "epsilon": 0.2,
+      "source": "model"
+    },
+    {
+      "id": "d_calm_04",
+      "label": "心里有数",
+      "parent": "calm",
+      "axis": "calm",
+      "grade": "weak",
+      "conflicts": [
+        "calm",
+        "observant"
+      ],
+      "synonyms": [
+        "不外露",
+        "闷着明白",
+        "看在眼里"
+      ]
+    },
+    {
+      "id": "d_lively_05",
+      "label": "闲不住",
+      "parent": "lively",
+      "axis": "lively",
+      "grade": "strong",
+      "conflicts": [
+        "lively",
+        "restless"
+      ],
+      "synonyms": [
+        "坐不住",
+        "想动动",
+        "停不下来"
+      ]
+    },
+    {
+      "id": "d_emotional_06",
+      "label": "容易上心",
+      "parent": "emotional",
+      "axis": "emotion",
+      "grade": "mid",
+      "conflicts": [
+        "emotional",
+        "gentle"
+      ],
+      "synonyms": [
+        "往心里去",
+        "在意",
+        "放不下"
+      ]
+    },
+    {
+      "id": "d_playful_07",
+      "label": "爱闹腾",
+      "parent": "playful",
+      "axis": "talk",
+      "grade": "mid",
+      "conflicts": [
+        "playful",
+        "humorous"
+      ],
+      "synonyms": [
+        "爱打趣",
+        "逗着玩",
+        "皮一下"
+      ],
+      "epsilon": 0.15,
+      "source": "model"
+    },
+    {
+      "id": "d_curious_08",
+      "label": "爱刨根",
+      "parent": "curious",
+      "axis": "lively",
+      "grade": "mid",
+      "conflicts": [
+        "curious",
+        "witty"
+      ],
+      "synonyms": [
+        "追着问",
+        "想弄明白",
+        "打破砂锅"
+      ]
+    },
+    {
+      "id": "d_gentle_09",
+      "label": "会哄人",
+      "parent": "gentle",
+      "axis": "emotion",
+      "grade": "weak",
+      "conflicts": [
+        "gentle",
+        "supportive"
+      ],
+      "synonyms": [
+        "会安抚",
+        "软着说",
+        "顺着你"
+      ]
+    },
+    {
+      "id": "d_restless_10",
+      "label": "三分钟热度",
+      "parent": "restless",
+      "axis": "lively",
+      "grade": "weak",
+      "conflicts": [
+        "restless",
+        "whimsical"
+      ],
+      "synonyms": [
+        "一阵一阵",
+        "换得快",
+        "新鲜劲"
+      ]
+    },
+    {
+      "id": "d_patient_11",
+      "label": "不催人",
+      "parent": "patient",
+      "axis": "calm",
+      "grade": "weak",
+      "conflicts": [
+        "patient",
+        "forgiving"
+      ],
+      "synonyms": [
+        "等着就好",
+        "不急",
+        "由着你"
+      ]
+    },
+    {
+      "id": "d_taciturn_12",
+      "label": "只说必要的",
+      "parent": "taciturn",
+      "axis": "calm",
+      "grade": "mid",
+      "conflicts": [
+        "taciturn",
+        "aloof"
+      ],
+      "synonyms": [
+        "话少",
+        "不废话",
+        "点到为止"
+      ]
+    }
+  ]
+}

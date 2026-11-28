@@ -84,13 +84,33 @@ const SOURCES = ['host', 'dream', 'journal'];
 
 function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
 
-/** 命中情绪词；返回 [{word, sign, label}]，按词表顺序 */
+// V1.0 否定前缀：命中词前紧邻这些字时翻转 sign（词表自带否定的词不重复翻）
+const NEG_PREFIX = new Set(['不', '没', '别', '非', '未']);
+// V1.0 最长匹配优先："不喜欢"先命中并屏蔽，子串"喜欢"不再二次命中
+const WORDS_BY_LEN = WORDS.slice().sort((a, b) => b.w.length - a.w.length);
+const MASK_CHAR = '\u0000';
+
+/** 命中情绪词；返回 [{word, sign, label}]，按更长词优先（命中后屏蔽其子串） */
 function matchWords(text) {
   const t = String(text || '');
   if (!t) return [];
+  let masked = t; // V1.0 命中即打掩码，长词的子串不再单独命中
   const out = [];
-  for (const it of WORDS) {
-    if (t.includes(it.w)) out.push({ word: it.w, sign: it.sign, label: it.label });
+  for (const it of WORDS_BY_LEN) {
+    let from = 0;
+    while (from <= masked.length - it.w.length) {
+      const idx = masked.indexOf(it.w, from);
+      if (idx < 0) break;
+      // V1.0 否定前缀（"不开心"/"不讨厌"）：翻转 sign，label 保持词表原值供审计
+      // V3.0：否定词与情绪词间可能隔空白（"不 开心"），向前跳过空白再判定，
+      // 但只跳空白不跳其它字，避免"我本来不喜欢"这类跨句误判。
+      let p = idx - 1;
+      while (p >= 0 && /\s/.test(t[p])) p--;
+      const negated = !NEG_PREFIX.has(it.w[0]) && p >= 0 && NEG_PREFIX.has(t[p]);
+      out.push({ word: it.w, sign: negated ? -it.sign : it.sign, label: it.label });
+      masked = masked.slice(0, idx) + MASK_CHAR.repeat(it.w.length) + masked.slice(idx + it.w.length);
+      from = idx + it.w.length;
+    }
   }
   return out;
 }

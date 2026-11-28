@@ -46,12 +46,12 @@ ok('池内特质都满足命中 ≥2 类', () => {
 
 console.log('\n== 二、出生日期作种子抽取 ==');
 ok('同生日同池必得同样 3 个特质（确定性）', () => {
-  const mk = () => new Persona().create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  const mk = () => new Persona().create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', instanceNonce: 'test-nonce' });
   const a = mk(), b = mk();
   assert.deepStrictEqual(a.profile.traits.map((t) => t.id), b.profile.traits.map((t) => t.id));
 });
 ok('换名字不影响初始特质（姓名不再是初始种子）', () => {
-  const ids = (n) => new Persona().create({ name: n, birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' })
+  const ids = (n) => new Persona().create({ name: n, birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', instanceNonce: 'test-nonce' })
     .profile.traits.map((t) => t.id).join(',');
   assert.strictEqual(ids('小蟹'), ids('阿蓝'), '改名字不应改变初始抽取结果');
 });
@@ -84,9 +84,9 @@ console.log('\n== 三、槽位与宿主自选 ==');
 ok('初始 3+1=4 槽，来源标记正确', () => {
   const p = new Persona();
   const pool = p.poolOf('水瓶', '鼠', 'AB');
-  const auto = pickBySeed(pool, BIRTH, 3);
+  const auto = pickBySeed(pool, BIRTH + ':test-nonce', 3);
   const host = TRAITS.find((t) => pool.includes(t.id) && !auto.includes(t.id));
-  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: host.label });
+  const r = p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', hostTrait: host.label, instanceNonce: 'test-nonce' });
   const src = r.profile.traits.map((t) => t.source);
   assert.strictEqual(r.profile.traits.length, 4, JSON.stringify(src));
   assert.deepStrictEqual(src, ['auto', 'auto', 'auto', 'host']);
@@ -156,7 +156,7 @@ ok('重复生成被拒', () => {
 });
 ok('改名只改 identity，不重抽特质', () => {
   const p = new Persona();
-  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶' });
+  p.create({ name: '小蟹', birthDate: BIRTH, zodiac: '鼠', blood: 'AB', sign: '水瓶', instanceNonce: 'test-nonce' });
   const before = p.profile.traits.map((t) => t.id).join(',');
   const r = p.setName('阿蓝');
   assert.strictEqual(r.ok, true);
@@ -164,7 +164,7 @@ ok('改名只改 identity，不重抽特质', () => {
   assert.strictEqual(p.profile.identity.name, '阿蓝');
   assert.strictEqual(p.profile.traits.map((t) => t.id).join(','), before);
   assert.ok(p.profile.ledger.some((l) => l.type === 'rename'));
-  assert.strictEqual(p.profile.origin.seed, BIRTH, '初始种子应固化为出生日期，不随改名变化');
+  assert.ok(String(p.profile.origin.seed).startsWith(BIRTH), '初始种子应含出生日期，不随改名变化');
   assert.strictEqual(p.profile.origin.birthDate, BIRTH);
 });
 ok('空名被拒', () => {

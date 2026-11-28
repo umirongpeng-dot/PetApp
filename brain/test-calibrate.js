@@ -86,7 +86,7 @@ ok('软启动：有效样本≥8 且跨度≥14天 → 给收缩推荐', () => {
   }));
   const r = C.analyze(s, { allowBootstrap: true, current: 0.4 });
   assert.strictEqual(r.mode, 'bootstrap');
-  assert.strictEqual(r.enough, false, '正式门槛仍未达到');
+  assert.strictEqual(r.enough, true, 'V1.0：bootstrap 收缩推荐可 apply');
   assert.strictEqual(r.bootstrap.qualified, true);
   assert.ok(r.bootstrap.spanDays >= 14);
   assert.ok(r.recommended > 0.4 && r.recommended <= C.THETA_MAX, '从 0.4 向 P75 收缩后应 >0.4');

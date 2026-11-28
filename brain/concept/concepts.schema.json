@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 3,
+  "contractVersion": 1,
+  "supersedes": "learning-capability/2 (0.9.0 / 9.x 第一批 v2)",
+  "amendment": "CONTRACT-AMENDMENT-9x.md 是依据；对话历史不是",
+  "capability": "concept-acquisition-open",
+  "deliveryForm": "审阅件，不是可装包；D 级清零 != 可交付",
+  "component": {
+    "storage": "记忆性",
+    "abstraction": "思维性（离线层）",
+    "carrier": "boot/ 不碰",
+    "action": "行动性 允许经既有写入点被影响",
+    "emotion": "思维性 允许经认知重评提案被影响"
+  },
+  "downgradedClaims": [
+    "产可升级的描述性候选名；词汇名由模型评估或宿主 rename 提供；包内不宣称已认识该物",
+    "产歧义问题供宿主作答；答案经裁决账入账后由 answerConsumer 更新判据",
+    "可选模型评估咨询支路：provider 由宿主提供，未挂时行为等同无模型；已挂时产并列评估供宿主裁决，不改变规则归纳产物",
+    "产重评提案（含 valence/action 建议值），由既有日结/③写入点决定是否采纳"
+  ],
+  "claimsAsserts": {
+    "A-00": "文本违禁词",
+    "A-01": "占位名可失败",
+    "A-02": "shouldAsk 否定式",
+    "A-03a": "空壳拒绝(P14前)",
+    "A-03b": "反向白名单(P14后)",
+    "A-04": "neg>=hit 不出正 actionBias"
+  },
+  "identity": {
+    "conceptKey": "sha(clusterId + 内容签名)；group 不参与",
+    "clusterId": "sha(sorted(最终成员 evidenceIds 并集))；mergedFrom 只审计",
+    "revision": "sha(证据集合 + 计数)；可复算",
+    "supersededBy": "append-only 链，review 拒旧 revision"
+  },
+  "ledgers": {
+    "events/*.jsonl": "只读原样；concept-derived.jsonl 为 consumer append 的标准事件",
+    "conceptProposals.jsonl": "induce 唯一出口，append-only，state=proposed",
+    "concepts.jsonl": "宿主审阅通过 state=approved；含 displayName",
+    "conceptRenames.jsonl": "改名审计，from 取上一条 to，aliases 保留",
+    "conceptQuestions.jsonl": "歧义问题 append-only，等宿主作答",
+    "conceptReappraisals.jsonl": "重评提案 append-only，directWrite=false",
+    "psychTrace.jsonl": "采纳点落痕，既有形态",
+    "conceptAnswers.jsonl": "裁决账 answer；含 qId + conceptKey（I-5）",
+    "clusterDecisions.jsonl": "裁决账 cluster；merge/split",
+    "modelAssessments.jsonl": "裁决账 adopt；四类候选，confidence 只 traceOnly",
+    "conceptLedger.jsonl": "全局单调 baseVersion 分配账（11.3）",
+    "conceptRevisions.jsonl": "supersededBy 审计链",
+    "conceptSettleCursor.jsonl": "consumer 消费游标，幂等",
+    "clusters.jsonl": "簇执行端账本，mergedInto/splitFrom",
+    "modelTrace.jsonl": "单次 resolve 一行，含 hops/modelOutput/traceId",
+    "modelDecision.jsonl": "P13-R 送/不送判据留痕"
+  },
+  "settleOrder": [
+    "answerConsumer",
+    "clusterConsumer",
+    "adoptConsumer",
+    "single-induce"
+  ],
+  "baseVersion": "全局单调递增，跨 conceptAnswers/clusterDecisions/modelAssessments 三本账统一分配、统一比较",
+  "basedOn": "重算时按 baseVersion 重新解析为当日最新证据基线，非静态快照；差异记 modelTrace",
+  "enabledAt": "一次性不可变写入；文件已存在时只读校验，0/NaN/负数/未来时间拒绝并 exit 2；包内不宣称防御外部倒退（I-7）",
+  "hardBounds": {
+    "MIN_POSITIVE": 3,
+    "MIN_DAYS": 2,
+    "MIN_CONFIDENCE": 0.5,
+    "BIAS_CAP": 0.3,
+    "callsBudget": 8,
+    "callsBudgetScope": "per-day",
+    "timeoutMs": 3000,
+    "minConfidence": 0.5,
+    "FREQ_RATIO": 0.5,
+    "SMOOTH": 1,
+    "CONTRADICTION_WEIGHT": 2,
+    "SUPPORT_K": 3,
+    "JACCARD_THRESHOLD": 0.6,
+    "EMA_ALPHA": 0.3,
+    "historyBackfill": false,
+    "M_backfill": false,
+    "promptInjection": false,
+    "rawTextOutboundDefault": false,
+    "execExternal": false,
+    "directWrite": false
+  },
+  "modelConfidence": "只进 modelTrace；不进排序/eligible/渲染/任何审阅输入（10.1 定稿）",
+  "boundsDoc": [
+    "B-1 emit 调用方负责有效 dir；dir 为空显式 DIR-REQUIRED",
+    "B-2 provider 只从 --provider-module / o.providers 注入，config 同名键不再生效",
+    "B-3 cues 约定为关键词数组，不承载原文；原文承载由 eventToModel 前置闸门负责"
+  ],
+  "deferredTo10x": [
+    "C-12 统一 Candidate 管线",
+    "P5 分组入口迁移",
+    "P1-full 能力清单由断言生成",
+    "I-6 provider.outbound 声明"
+  ],
+  "safety": [
+    "S1..S8 见 CONTRACT-AMENDMENT-9x.md",
+    "A-00 违禁词表见 claims/A-00.wordlist.txt"
+  ]
+}

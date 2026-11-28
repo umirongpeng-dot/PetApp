@@ -19,6 +19,8 @@
  * 语义归属与状态演化。二者不重复：affect 是词表算子，mental 是心理状态机。
  */
 const affect = require('./affect');
+const derived = require('./derived');
+const arousalV2 = require('./arousalV2'); // V1.0 唤醒唯一真源
 
 const HOUR_MS = 3600000;
 const VALENCE_HALF_LIFE_MIN = 45;   // 效价惯性半衰：约 45 分钟后回归中性
@@ -109,6 +111,9 @@ function traitMod(traits) {
   if (has('steady') || has('moderate')) { mod.pos -= 0.08; mod.neg -= 0.15; }
   if (has('patient') || has('forgiving')) mod.neg -= 0.15;
   if (has('cautious')) mod.neg += 0.05;
+  // 主线 B：派生词只贡献一个按档位缩放的增量，具体系数来自代码常量表，不是模型输出
+  const d = derived.traitModDelta(traits);
+  mod.pos += d.pos; mod.neg += d.neg; mod.arousal += d.arousal;
   return {
     pos: clamp(mod.pos, 0.5, 1.6),
     neg: clamp(mod.neg, 0.5, 1.6),
@@ -283,8 +288,33 @@ function hint(m) {
   return '【此刻心情】' + m.label + tone + v;
 }
 
+/* v0.8.0-update */
+/** v0.8.0 臂 D：arousal 独立成轴（不再由 |valence| 推出）+ 双指数快慢残留。
+ *  默认不切换现有 appraise/decay；开关留下一包（127 项回归按旧公式写，硬切会假红）。 */
+function appraiseV2(ap, input) {
+  const x = (input && typeof input === 'object') ? input : {};
+  const v = Math.max(-1, Math.min(1, Number(ap && ap.valence) || 0));
+  // V1.0 直接委托 arousalV2.fromSignals：消除本模块独立唤醒公式与权重漂移
+  const a = arousalV2.fromSignals({
+    valence: v, novelty: x.novelty, urgency: x.urgency,
+    interruption: x.interruption, startle: x.startle,
+  });
+  return { valence: v, arousal: a, independent: true };
+}
+function decayV2(prev, now) {
+  // V3.0：prev.at=0 是合法时间戳，旧式 `|| now` 会吞掉导致 dt=0 不衰减。
+  const prevAt = (prev && Number.isFinite(Number(prev.at))) ? Number(prev.at) : Number(now);
+  const dt = Math.max(0, (Number(now) - prevAt) / 60000);
+  const fast = Math.pow(0.5, dt / VALENCE_HALF_LIFE_MIN);
+  const slow = Math.pow(0.5, dt / 240);
+  // V1.0 唤醒双指数(20/240)唯一真源在 arousalV2.decay，本模块不再另算一份；
+  // valence 仍走本地 45min/0.6-0.4（无第二实现，签名/字段不变）。
+  return { valence: (Number(prev && prev.valence) || 0) * (0.6 * fast + 0.4 * slow),
+           arousal: arousalV2.decay(prev, now) };
+}
 module.exports = {
   HOUR_MS, VALENCE_HALF_LIFE_MIN, AROUSAL_HALF_LIFE_MIN, AROUSAL_BASE, DEAD_ZONE, INERTIA,
   LABELS, ATTRIBUTION_RULES, AROUSAL_OUTPUTS,
   classify, attribute, traitMod, appraise, decay, labelOf, step, markExpressed, hint,
+  appraiseV2, decayV2,
 };

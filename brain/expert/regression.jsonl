@@ -1,0 +1,8 @@
+{"turns":[{"q":"水壶有水垢怎么清？"},{"q":"那要多久呢？","expect":"kettle.limescale"}],"note":"追问直接匹配（FOLLOWUPS key 命中），不是继承轨"}
+{"turns":[{"q":"水壶有水垢怎么清？"},{"q":"这个呢","expect":"kettle.limescale"}],"note":"继承轨正路径：纯指代、全层无任何 H 非空规则；验收断言 topicOnly=true"}
+{"turns":[{"q":"水壶有水垢怎么清？"},{"q":"今天天气怎么样？"},{"q":"这个呢？","expect":"ABSTAIN"}],"note":"跨话题后不继承（N-6 无胜者清空 lastTopic）"}
+{"turns":[{"q":"水壶有水垢怎么清？"},{"q":"那个白醋的呢？","expect":"kettle.limescale"}],"note":"继承与直接匹配同时满足时，直接命中优先"}
+{"turns":[{"q":"不要除垢","expect":"ABSTAIN"}],"note":"CANCEL veto"}
+{"turns":[{"q":"不要白醋","expect":"kettle.limescale","text":"柠檬酸"}],"note":"VARIANTS 分支"}
+{"turns":[{"q":"水壶有水垢怎么清？"},{"q":"这个容量多少钱？","expect":"ABSTAIN"}],"note":"L3-4 反例：H 命中但 respond null，不得误接上一轮"}
+{"q":"帮我看看B站","expect":"ABSTAIN","note":"工具意图探针引用（全装集合）"}

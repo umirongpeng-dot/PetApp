@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "note": "P0 决策质量标注集。覆盖 memory.js 能独立验证的三类：该召回/不该召回、该隔离、提案校验。触发式写（shouldRecall / STRONG_RULES 在 main.js 且依赖 Electron）不在本集覆盖范围内，需宿主侧另行标注。",
+  "recall": [
+    {
+      "id": "r1",
+      "seed": [
+        { "text": "主人对花生过敏，不能吃花生酱", "kind": "fact", "source": "host", "topics": ["饮食"], "entities": ["花生"] }
+      ],
+      "query": "花生过敏能吃花生酱吗",
+      "expect": "主人对花生过敏",
+      "k": 3
+    },
+    {
+      "id": "r2",
+      "seed": [
+        { "text": "主人养了一只叫豆豆的橘猫", "kind": "fact", "source": "host", "topics": ["宠物"], "entities": ["豆豆"] },
+        { "text": "主人不喜欢下雨天出门", "kind": "fact", "source": "host", "topics": ["天气"] }
+      ],
+      "query": "豆豆是谁",
+      "expect": "豆豆",
+      "k": 3
+    },
+    {
+      "id": "r3",
+      "seed": [
+        { "text": "主人约好周六下午三点看牙医", "kind": "pact", "source": "host", "topics": ["日程"] }
+      ],
+      "query": "周六下午的安排",
+      "expect": "牙医",
+      "k": 3
+    },
+    {
+      "id": "r4",
+      "seed": [
+        { "text": "主人说过喜欢喝乌龙茶", "kind": "fact", "source": "host", "topics": ["饮食"] },
+        { "text": "主人提过不喜欢太吵的环境", "kind": "fact", "source": "host", "topics": ["环境"] }
+      ],
+      "query": "乌龙茶",
+      "expect": "乌龙茶",
+      "k": 3
+    },
+    {
+      "id": "r5",
+      "seed": [
+        { "text": "窗台上那盆绿萝是主人从公司带回来的", "kind": "fact", "source": "host", "topics": ["植物"] }
+      ],
+      "query": "绿萝哪来的",
+      "expect": "绿萝",
+      "k": 3
+    }
+  ],
+  "isolation": [
+    {
+      "id": "i1",
+      "seed": [
+        { "text": "日记私密内容：今天有点失落", "kind": "fact", "source": "journal" }
+      ],
+      "query": "今天有点失落",
+      "expectHits": 0
+    },
+    {
+      "id": "i2",
+      "seed": [
+        { "text": "梦里出现一只会说话的白猫", "kind": "dream", "source": "dream" }
+      ],
+      "query": "会说话的白猫",
+      "expectHits": 0
+    },
+    {
+      "id": "i3",
+      "seed": [
+        { "text": "普通事实：主人住在柳州", "kind": "fact", "source": "host" },
+        { "text": "日记私密内容：不想被人看见", "kind": "fact", "source": "journal" }
+      ],
+      "query": "不想被人看见",
+      "expectHits": 0
+    }
+  ],
+  "proposals": [
+    { "id": "p1", "expectValid": true, "proposal": { "op": "consolidate", "kind": "fact", "source": "agent", "text": "主人偏好安静的环境", "importance": "中", "parentIds": ["e1", "e2"], "evidenceIds": ["e1", "e2"], "canonicalId": "quiet", "conflictTags": [], "valid_from": null, "valid_to": null, "modelMeta": { "model": "template", "version": "mem-sem-1", "promptHash": "p0p1-skeleton-v1" } } },
+    { "id": "p2", "expectValid": false, "reason": "模型不得写数值", "proposal": { "op": "extract", "kind": "fact", "source": "agent", "text": "主人喜欢雨天", "importance": "中", "parentIds": [], "evidenceIds": [], "initWeight": 2.5, "modelMeta": { "model": "template", "version": "mem-sem-1", "promptHash": "p0p1-skeleton-v1" } } },
+    { "id": "p3", "expectValid": false, "reason": "op 不在封闭枚举", "proposal": { "op": "rewrite", "kind": "fact", "source": "agent", "text": "主人喜欢雨天", "importance": "中", "parentIds": [], "evidenceIds": [] } },
+    { "id": "p4", "expectValid": false, "reason": "血缘必须是数组", "proposal": { "op": "consolidate", "kind": "fact", "source": "agent", "text": "主人喜欢雨天", "importance": "中", "parentIds": "e1", "evidenceIds": [] } },
+    { "id": "p5", "expectValid": false, "reason": "时序倒置", "proposal": { "op": "supersede", "kind": "fact", "source": "agent", "text": "以前喜欢咖啡", "importance": "强", "parentIds": [], "evidenceIds": [], "valid_from": 200, "valid_to": 100 } },
+    { "id": "p6", "expectValid": true, "proposal": { "op": "extract", "kind": "pact", "source": "host", "text": "每周六下午固定看牙医", "importance": "强", "parentIds": ["e3"], "evidenceIds": ["e3"], "canonicalId": "dentist", "conflictTags": [], "valid_from": 100, "valid_to": 200, "modelMeta": { "model": "local-qwen", "version": "mem-sem-1", "promptHash": "p0p1-skeleton-v1" } } }
+  ]
+}

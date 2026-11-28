@@ -31,6 +31,16 @@ body {
   pointer-events: none;
 }
 
+/* V4.0：移除跟随鼠标的假眼睛圆点——它们浮在桌宠脸上像两只黑点，是错误的视线实现。
+   保留 #gazeLayer 容器（契约/情绪 class 仍用），但不再渲染任何可见元素；
+   真实视线数据仍由 renderer.js 上报给 brain（jointAttention 消费），只是不上屏。 */
+#gazeLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 #bubble {
   position: absolute;
   left: 18%;
@@ -53,3 +63,4 @@ body {
   pointer-events: none;
   word-break: break-all;
 }
+

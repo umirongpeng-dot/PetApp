@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('petApi', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (config) => ipcRenderer.invoke('config:set', config),
+  /* v1.0：HTTP 写接口 token（仅 token；不含 apiKey/cloudKey） */
+  httpToken: () => ipcRenderer.invoke('http:token'),
+  llmPublic: () => ipcRenderer.invoke('llm:public'),
   getInfo: (petId) => ipcRenderer.invoke('pet:info', petId),
   sendChat: (text, petId) => ipcRenderer.invoke('chat:send', { text, petId }),
   nextWhisper: () => ipcRenderer.invoke('whisper:next'),
@@ -15,6 +18,11 @@ contextBridge.exposeInMainWorld('petApi', {
   roam: (dir, duration) => ipcRenderer.send('pet:roam', { dir, duration }),
   home: () => ipcRenderer.send('pet:home'),
   reportState: (patch) => ipcRenderer.send('pet:state', patch),
+  /* v0.8.1 */ nextAnim: (hint) => ipcRenderer.invoke('opt:anim:next', hint || {}),
+  relationsView: () => ipcRenderer.invoke('opt:relations:view'),
+  relationsClear: () => ipcRenderer.invoke('opt:relations:clear'),
+  /* v0.8.3 */ brainStatus: () => ipcRenderer.invoke('opt:brain:status'),
+  brainRegrow: (o) => ipcRenderer.invoke('opt:brain:regrow', o || {}),
   openPanel: (kind, petId) => ipcRenderer.send('panel:open', { kind, petId }),
   openMenu: (petId) => ipcRenderer.send('pet:menu', petId),
   speakToPet: (text, petId) => ipcRenderer.send('pet:speak', { text, petId }),
@@ -33,6 +41,12 @@ contextBridge.exposeInMainWorld('petApi', {
   chooseInstallDir: () => ipcRenderer.invoke('app:chooseDir'),
   setAutostart: (value) => ipcRenderer.invoke('autostart:set', value),
   setRecordQuestions: (value) => ipcRenderer.invoke('memory:recordQuestions:set', value),
+  /* === EXPERT-TOGGLE BEGIN (preload.js) === */
+  expertModeGet: () => ipcRenderer.invoke('expert:mode:get'),
+  expertModeSet: (v) => ipcRenderer.invoke('expert:mode:set', v),
+  expertDiag: () => ipcRenderer.invoke('expert:diag'),
+  expertPets: () => ipcRenderer.invoke('expert:pets'),
+  /* === EXPERT-TOGGLE END (preload.js) === */
   readConversations: (day, q) => ipcRenderer.invoke('conv:read', day, q),
   whisperInterval: () => ipcRenderer.invoke('whisper:interval'),
   // 模型调用 / 测试（已并入主面板）
@@ -45,5 +59,21 @@ contextBridge.exposeInMainWorld('petApi', {
   chatLocal: (req) => ipcRenderer.invoke('opt:chat:local', req),
   scanModels: () => ipcRenderer.invoke('opt:model:scan'),
   probeLocal: (baseURL) => ipcRenderer.invoke('opt:model:probe', baseURL),
+  startLocal: (opts) => ipcRenderer.invoke('opt:model:start', opts),
+  stopLocal: () => ipcRenderer.invoke('opt:model:stop'),
+  modelCurrent: () => ipcRenderer.invoke('opt:model:current'),
+  /* BILI-PET-INJECT model-api */
+  biliModelScore: (m) => ipcRenderer.invoke('bili:modelScore', m),
+  /* BILI-PET-INJECT api */
+  biliScore: (m) => ipcRenderer.invoke('bili:score', m),
+  /* BILI-PET-INJECT ingest-api */
+  biliIngest: (m) => ipcRenderer.invoke('bili:ingest', m),
+  biliSnapshot: () => ipcRenderer.invoke('bili:snapshot'),
+  biliLoginStatus: () => ipcRenderer.invoke('bili:login:status'),
+  biliLoginStart: () => ipcRenderer.invoke('bili:login:start'),
+  biliLoginPoll: (id) => ipcRenderer.invoke('bili:login:poll', id),
+  biliLoginCancel: (id) => ipcRenderer.invoke('bili:login:cancel', id),
+  biliFeed: (o) => ipcRenderer.invoke('bili:feed', o),
+  biliFetch: (o) => ipcRenderer.invoke('bili:fetch', o),
   runTest: (id) => ipcRenderer.invoke('opt:test:run', id),
 });

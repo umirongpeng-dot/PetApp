@@ -1,10 +1,21 @@
 {
   "name": "standalone-pet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "独立桌面宠物：不依赖 DSH，复用 dsh-pet 透明动画素材",
   "main": "main.js",
   "scripts": {
-    "start": "node scripts/start.js"
+    "start": "node scripts/start.js",
+    "embed:build": "node tools/embed-build.js",
+    "test:vector": "node brain/test-vector.js",
+    "traits:expand": "node tools/traits-expand.js",
+    "verify": "node tools/verify-offline.js",
+    "memory:patch": "node tools/apply-memory-patch.js",
+    "memory:eval": "node tools/memory-eval.js",
+    "memory:check": "node tools/check-memory.js",
+    "v1:check": "node tools/v1-check.js"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.20.1"
   }
 }

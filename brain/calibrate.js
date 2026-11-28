@@ -89,8 +89,12 @@ function analyze(samples, opts = {}) {
   const bootDays = Number(opts.bootstrapDays ?? BOOTSTRAP_DAYS);
   const current = Number(opts.current ?? min);
   // 采样跨度：有效样本中最早 / 最晚 at 的差值（天）。无时间戳视为 0（拒绝软启动）。
+  // V3.0：spanDays 必须与 effective 同源过滤（eventKinds + |v|≥deadZone），
+  // 否则死区样本虚高跨度，bootstrap 误判 qualified。
   const times = rows
     .filter((s) => eventKinds.includes(s && s.kind)
+      && Number.isFinite(Number(s && s.valence))
+      && Math.abs(Number(s.valence)) >= deadZone
       && Number.isFinite(Number(s && s.at)))
     .map((s) => Number(s.at));
   const spanDays = times.length >= 2
@@ -121,6 +125,8 @@ function analyze(samples, opts = {}) {
   stats.mode = mode;
   stats.recommended = recommended;
   stats.enough = enough;
+  // V1：bootstrap 给出收缩推荐即视为可 apply；只翻 enough，其余字段原样
+  if (mode === 'bootstrap' && recommended != null) stats.enough = true;
   stats.minSamples = minSamples;
   if (bootstrap) stats.bootstrap = bootstrap;
   if (mode === 'full') {

@@ -1,0 +1,6 @@
+{"turns":[{"q":"我叫小明"},{"q":"我叫什么名字？","expect":"identity.recall","text":"小明"}],"note":"姓名记忆+受限插值"}
+{"turns":[{"q":"我叫什么名字？","expect":"ABSTAIN"}],"note":"插值未赋值 → 不进 candidates"}
+{"turns":[{"q":"不用了","expect":"ABSTAIN"}],"note":"系统级 CANCEL 兜底"}
+{"turns":[{"q":"算了不弄了","expect":"ABSTAIN"}],"note":"系统级 CANCEL 兜底 2"}
+{"turns":[{"q":"水壶有水垢怎么清？","expect":"ABSTAIN"}],"note":"单包隔离：本包不含领域知识"}
+{"turns":[{"q":"帮我看看B站","expect":"ABSTAIN"}],"note":"工具意图负例，必填"}

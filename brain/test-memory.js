@@ -153,9 +153,8 @@ ok('top-K 截断且按分排序', () => {
 ok('遗忘层里的条目不被常规检索召回', () => {
   const { mem } = freshState();
   const evt = mem.addEvent({ text: '主人喜欢橘猫', kind: 'chat', at: clock - 100 * HOUR, halfLife: 24 });
-  // 模拟日结：低于阈值降级进遗忘层
-  mem.state.active = mem.state.active.filter((e) => e.id !== evt.id);
-  mem.state.forgetting.push(mem._entryFrom(evt));
+  // V1.0：负权重事件在 addEvent 时已被自动路由到遗忘层，不再手工重复插入。
+  assert.ok(mem.state.forgetting.some((e) => e.id === evt.id));
   assert.strictEqual(mem.recall('喜欢猫', { now: clock }).length, 0);
   assert.strictEqual(mem.recall('喜欢猫', { layer: 'forgetting', now: clock }).length, 1);
 });

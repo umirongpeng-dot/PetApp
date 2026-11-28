@@ -2,12 +2,14 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' http://127.0.0.1:* https:; media-src 'self'" />
     <title>桌宠</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <div id="stage">
       <video id="pet" muted playsinline preload="auto"></video>
+      <div id="gazeLayer" aria-hidden="true"></div>
       <div id="bubble"></div>
     </div>
     <script src="anims.js"></script>

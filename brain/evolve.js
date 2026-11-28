@@ -18,6 +18,7 @@
  */
 
 const { labelOf } = require('./persona');
+const derived = require('./derived');
 
 /**
  * 技能级黑名单 → 受影响的特质。
@@ -48,7 +49,7 @@ const TEXT_TRAIT_CONFLICT = [
   { words: ['熬夜', '晚睡', '别玩太久'], traits: ['restless', 'whimsical', 'hedonistic', 'carefree', 'impatient'] },
   { words: ['撒娇', '黏人', '话多'], traits: ['sweet', 'talkative', 'emotional', 'possessive'] },
   { words: ['脾气', '生气', '凶'], traits: ['emotional', 'assertive', 'competitive', 'impatient', 'proud'] },
-  { words: ['乱花钱', '省钱', '别买'], traits: ['generous', 'hedonistic', 'flamboyant', 'impulsive'] },
+  { words: ['乱花钱', '省钱', '别买'], traits: ['generous', 'hedonistic', 'flamboyant'] },
 ];
 
 function uniq(arr) { return Array.from(new Set(arr.filter(Boolean))); }
@@ -65,7 +66,14 @@ function conflictsOf(entry) {
     for (const r of TEXT_TRAIT_CONFLICT) {
       if (r.words.some((w) => txt.includes(w))) out.push(...r.traits);
     }
+    // 主线 B ③：派生词不能只挂在语义轨上。宿主打「别爱唠嗑」时，
+    // 回填等价 trait id **和派生词自身 id**：前者用于候选过滤，后者用于
+    // 命中「派生词正好在槽位里」的情况（v0.5.1 复查补齐，否则边界会漏）。
+    out.push(...derived.conflictsByText(txt));
+    out.push(...derived.idsByText(txt));
   }
+  // 宿主也可以直接按派生词 id 挂黑名单
+  out.push(...derived.conflictsOf(sid));
   if (Array.isArray(entry.traits)) out.push(...entry.traits);
   return uniq(out);
 }
@@ -155,10 +163,76 @@ function revisePending(profile, { persona, blacklist = [], now = Date.now() } = 
 /** 被标记但日结还没跑：这些特质临时屏蔽，不得被重新选入 */
 function blockedByPending(profile) {
   if (!profile || !profile.pendingReplace) return [];
-  return Object.keys(profile.pendingReplace);
+  // manual 是永久占位（待人工处理），不能再屏蔽候选，否则该特质永远进不来
+  return Object.keys(profile.pendingReplace)
+    .filter((id) => profile.pendingReplace[id] && profile.pendingReplace[id].status !== 'manual');
+}
+
+/**
+ * 主线 C：②→① 自律销账（传感器早就接上，这里补执行端）。
+ *
+ * onBlocked → noteBlockedIntent → counters.blocked++ 一直在涨，但生产侧
+ * 原本没有任何调用点消费它（shouldRevise / revise 只被调试接口读）。
+ * 本函数只负责「提案」：把达阈值的特质投进已有的 pendingReplace 队列，
+ * 后面的 revisePending → replaceTrait → ledger → 耗尽标 manual 一行不改。
+ *
+ * 与宿主黑名单的撞车防护：已在 pendingReplace 的特质直接跳过（宿主提案优先）。
+ * 纯代码、零模型、幂等（投完即把计数清零，不会每天重复提案）。
+ *
+ * @param {object} profile persona.profile
+ * @param {object} o { threshold=3, now, hints=[] }
+ * @returns {{queued:string[], skipped:object[], hints:number}}
+ */
+function queueSelfProposals(profile, { threshold = 3, now = Date.now(), hints = [] } = {}) {
+  const out = { queued: [], skipped: [], hints: 0 };
+  if (!profile) return out;
+  if (!profile.pendingReplace || typeof profile.pendingReplace !== 'object') profile.pendingReplace = {};
+  const slots = new Set((Array.isArray(profile.traits) ? profile.traits : []).map((t) => t.id));
+  const counters = profile.counters || {};
+  const th = Number(threshold);
+  const lim = Number.isFinite(th) ? Math.max(1, th) : 3;
+
+  for (const id of Object.keys(counters)) {
+    const c = counters[id] || {};
+    const blocked = Number(c.blocked) || 0;
+    if (blocked < lim) { out.skipped.push({ id, blocked, why: '未达阈值 ' + lim }); continue; }
+    if (profile.pendingReplace[id]) { out.skipped.push({ id, why: '已在待替换队列（宿主提案优先）' }); continue; }
+    if (!slots.has(id)) { out.skipped.push({ id, why: '不在特质槽位中' }); continue; }
+
+    profile.pendingReplace[id] = {
+      at: now,
+      reason: 'agent 自律提案：被拦意图累计达阈值',
+      status: 'pending',
+      source: 'agent',
+      blockedBy: [],
+      evidenceIds: [],
+    };
+    out.queued.push(id);
+    c.blocked = 0; // 幂等：投过就不再重复提案
+  }
+
+  // 离线提案工位的补充证据只留痕，不直接改特质
+  if (!Array.isArray(profile.ledger)) profile.ledger = [];
+  for (const h of Array.isArray(hints) ? hints : []) {
+    profile.ledger.push({
+      ts: now, type: 'self-hint',
+      detail: '自律提案补充证据：「' + String(h.want || h.fromKind || '未命名') + '」' +
+        (Array.isArray(h.evidenceIds) ? '（证据 ' + h.evidenceIds.length + ' 条）' : ''),
+    });
+    out.hints += 1;
+  }
+  if (out.queued.length) {
+    profile.ledger.push({
+      ts: now, type: 'self-mark',
+      detail: '自律销账：被拦意图达标，标记待替换 ' + out.queued.map(labelOf).join('、') +
+        '（只标记，日结再换；执行端与宿主黑名单共用）',
+    });
+  }
+  return out;
 }
 
 module.exports = {
   SKILL_TRAIT_CONFLICT, TEXT_TRAIT_CONFLICT,
   conflictsOf, blockedTraits, scanAndMark, revisePending, blockedByPending,
+  queueSelfProposals,
 };

@@ -1,0 +1,17 @@
+{
+  "id": "appliance-care",
+  "name": "家电常识 · 结霜与异味",
+  "domain": "家电常识",
+  "version": "1.0.0",
+  "framework": "^1.0",
+  "priority": 34,
+  "enabled": true,
+  "author": "Yuanbao",
+  "synonyms": "synonyms.txt",
+  "rules": [
+    "rules/*.js"
+  ],
+  "selftest": "selftest.jsonl",
+  "conflictsWith": [],
+  "deps": []
+}

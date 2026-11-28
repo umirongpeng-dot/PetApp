@@ -1,0 +1,17 @@
+{
+  "id": "bili-howto",
+  "name": "B站使用说明（风格层样板 / Q-07 第一个真包）",
+  "domain": "B站使用说明",
+  "version": "1.0.0",
+  "framework": "^1.0",
+  "priority": 32,
+  "enabled": true,
+  "author": "Yuanbao",
+  "synonyms": "synonyms.txt",
+  "rules": [
+    "rules/*.js"
+  ],
+  "selftest": "selftest.jsonl",
+  "conflictsWith": [],
+  "deps": []
+}

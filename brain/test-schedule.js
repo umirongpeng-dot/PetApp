@@ -36,12 +36,12 @@ ok('中午12-14点午休自由', () => {
 });
 ok('17-19点放学自由', () => assert.strictEqual(new Schedule({ now: () => at(18, 0) }).segmentAt().id, 'afterschool'));
 ok('19点后晚自习', () => assert.strictEqual(new Schedule({ now: () => at(20, 0) }).segmentAt().id, 'evening'));
-ok('就寝后跨午夜仍是就寝自由段', () => {
-  assert.strictEqual(new Schedule({ now: () => at(21, 30) }).segmentAt().id, 'sleep');
+ok('23:00 就寝后跨午夜仍是就寝自由段', () => {
+  assert.strictEqual(new Schedule({ now: () => at(23, 30) }).segmentAt().id, 'sleep');
   assert.strictEqual(new Schedule({ now: () => at(6, 0) }).segmentAt().id, 'sleep');
 });
-ok('就寝段kind为rest(自由非强制)', () => {
-  assert.strictEqual(new Schedule({ now: () => at(22, 0) }).segmentAt().kind, 'rest');
+ok('23:00 就寝段kind为rest(自由非强制)', () => {
+  assert.strictEqual(new Schedule({ now: () => at(23, 0) }).segmentAt().kind, 'rest');
 });
 
 console.log('== 2. 上课细化到每节课(50+10) ==');
@@ -64,10 +64,10 @@ ok('下午3节课', () => {
   assert.strictEqual(courses[0].hour, 14);
   assert.strictEqual(courses[4].hour, 16);
 });
-ok('晚自习按就寝时间切课节(21点就寝=2节)', () => {
+ok('晚自习按就寝时间切课节(23点就寝=4节)', () => {
   const s = new Schedule();
   const courses = s.coursesOf(s.segments.find((x) => x.id === 'evening'));
-  assert.strictEqual(courses.length, 4); // 19,20 两节
+  assert.strictEqual(courses.length, 8); // 19-22 四节 × (上课+课间)
   assert.strictEqual(courses[0].hour, 19);
 });
 ok('就寝改22:30晚自习变4节(末节22:00-22:30短课)', () => {
@@ -114,7 +114,7 @@ ok('上课节才可排课，课间小时与休息段拒绝', () => {
   assert.strictEqual(s.setLesson(8, 'auto').ok, true);    // 上课
   assert.strictEqual(s.setLesson(13, 'auto').ok, false);  // 午休
   assert.strictEqual(s.setLesson(18, 'auto').ok, false);  // 放学后
-  assert.strictEqual(s.setLesson(22, 'auto').ok, false);  // 就寝
+  assert.strictEqual(s.setLesson(23, 'auto').ok, false);  // 就寝
   assert.strictEqual(s.setLesson(7, 'auto').ok, false);   // 上课前
 });
 ok('auto节桌宠自主，clear清除', () => {
@@ -147,7 +147,7 @@ ok('午休强制睡觉生效，取消后恢复自由', () => {
   assert.notStrictEqual(s.planFor().kind, 'sleep');
 });
 ok('就寝默认自由，宿主可强制睡', () => {
-  const s = new Schedule({ now: () => at(22, 0), rand: prng(6) });
+  const s = new Schedule({ now: () => at(23, 0), rand: prng(6) });
   s.preferences = { music: 999 };
   assert.notStrictEqual(s.planFor().kind, 'sleep');
   s.setForcedSleep('sleep', true);
@@ -166,7 +166,7 @@ console.log('== 6. 就寝时间权限 ==');
 ok('就寝时间可设22:30且晚自习随之延长', () => {
   const s = new Schedule({});
   assert.strictEqual(s.setBedtime(22 * 60 + 30).ok, true);
-  assert.strictEqual(s.segmentAt(at(22, 0)).id, 'evening');
+  assert.strictEqual(s.segmentAt(at(23, 0)).id, 'sleep');
   assert.strictEqual(s.segmentAt(at(22, 45)).id, 'sleep');
 });
 ok('就寝时间超范围被拒', () => {

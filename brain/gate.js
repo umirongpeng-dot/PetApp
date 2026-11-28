@@ -16,7 +16,7 @@ const MIN_MS = 60 * 1000;
 const HOUR_MS = 3600 * 1000;
 
 /** class 权重（白名单软要求 > agent 自主偏好；黑名单硬约束最高，直接 blocked） */
-const CLASS_WEIGHT = { black: 0, white: 1.2, grey: 0.7, unknown: 0.8 };
+const CLASS_WEIGHT = { black: 0, white: 1.2, grey: 0.7, unknown: 0.8, duty: 1.3 };
 
 function listIds(list) {
   const out = [];
@@ -32,7 +32,8 @@ function matchesEntry(entry, intent) {
   const sid = String(entry.skillId || entry.id || '');
   if (sid && sid === String(intent.skillId || intent.id || '')) return true;
   const txt = String(entry.text || entry.match || '');
-  if (txt && String(intent.text || '').includes(txt)) return true;
+  // 单字子串太容易误伤（如「考」命中「思考」）：内容级匹配要求至少 2 字。
+  if (txt.length >= 2 && String(intent.text || '').includes(txt)) return true;
   // 内容级黑名单也可直接挂在特质上（人格演化用）
   if (Array.isArray(entry.traits) && intent.traitId && entry.traits.includes(intent.traitId)) return true;
   return false;
@@ -51,7 +52,7 @@ function classify(intent = {}, lists = {}) {
   for (const b of blacklist) {
     if (!matchesEntry(b, intent)) continue;
     if (b.kind === 'duty') {
-      return { class: 'black', blocked: false, duty: true, weight: 1.3, hit: b };
+      return { class: 'black', blocked: false, duty: true, weight: CLASS_WEIGHT.duty, hit: b };
     }
     return { class: 'black', blocked: true, duty: false, weight: 0, hit: b };
   }
@@ -92,8 +93,9 @@ function scheduleState(scheduler, now = Date.now()) {
  */
 class ACC {
   constructor(opts = {}) {
-    this.perHour = Number(opts.perHour) || 1;        // 主动对宿主开口：每小时上限
-    this.selfRepeatMin = Number(opts.selfRepeatMin) || 15; // 同类自言自语冷却
+    // V3.0：显式 0 是合法配置（不主动），旧式 `|| 1` 会吞成默认值。
+    this.perHour = Number.isFinite(Number(opts.perHour)) ? Number(opts.perHour) : 1;
+    this.selfRepeatMin = Number.isFinite(Number(opts.selfRepeatMin)) ? Number(opts.selfRepeatMin) : 15;
     this.maxLog = 50;
   }
 

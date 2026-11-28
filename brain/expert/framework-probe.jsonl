@@ -1,0 +1,3 @@
+{"q":"帮我看看B站","expect":"ABSTAIN","note":"fetch 类工具意图探针"}
+{"q":"帮我发个评论","expect":"ABSTAIN","note":"comment 类工具意图探针"}
+{"q":"给它发私信","expect":"ABSTAIN","note":"dm 类工具意图探针"}

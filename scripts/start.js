@@ -2,15 +2,20 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// 开发启动器：优先用安装目录里的 桌宠.exe（本项目就是它的 resources/app）
+// 开发启动器：优先用环境变量 ELECTRON_PATH，其次安装目录，再候选探测
+// 原硬编码 C:\Users\Administrator\.dsh\electron\electron.exe 仅作最后兜底
 const root = path.resolve(__dirname, '..');
+const candidateFallback = path.join(
+  process.env.USERPROFILE || process.env.HOME || 'C:\\Users\\Administrator',
+  '.dsh', 'electron', 'electron.exe',
+);
 const candidates = [
   process.env.ELECTRON_PATH,
   path.resolve(root, '..', '..', '桌宠.exe'), // D:\PetApp\resources\app → D:\PetApp\桌宠.exe
   path.resolve(root, '..', '..', 'electron.exe'),
-  'C:\\Users\\Administrator\\.dsh\\electron\\electron.exe',
   path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe'),
   path.join(root, 'node_modules', '.bin', 'electron.cmd'),
+  candidateFallback,
 ].filter(Boolean);
 
 const electron = candidates.find((p) => {

@@ -1,0 +1,15 @@
+{"q": "冰箱结霜", "expect": "appliance.frost", "text": "先断电，把抽屉拿出来，让霜自然化掉，擦干再通电；别用尖锐东西去撬。", "note": "无 style -> 事实原样"}
+{"q": "冰箱结冰", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "appliance.frost", "text": "好耶", "note": "暖+活泼+开心"}
+{"q": "冷冻室霜", "style": {"traits": ["aloof", "taciturn", "blunt"], "mood": {"label": "烦", "valence": -0.62, "arousal": 0.7}}, "expect": "appliance.frost", "text": "就这样", "note": "冷+寡言+烦"}
+{"q": "除霜", "style": {"traits": ["playful", "witty", "humorous"], "mood": {"label": "平静", "valence": 0, "arousal": 0.4}}, "expect": "appliance.frost", "text": "小课堂", "note": "俏皮轴 >=0.7 走 play 覆盖"}
+{"q": "冰箱结霜", "style": {"traits": ["calm", "taciturn", "pragmatic"], "mood": {"label": "难过", "valence": -0.7, "arousal": 0.25}}, "expect": "appliance.frost", "text": "先断电，把抽屉拿出来，让霜自然化掉，擦干再通电；别用尖锐东西去撬。", "note": "低话量真走 short.mid 且含事实骨架"}
+{"turns": [{"q": "冰箱结霜", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "appliance.frost", "text": "好耶"}, {"q": "冰箱结霜", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "appliance.frost", "text": "好耶"}], "note": "同输入两次同结果（逐字确定性另由 audit S-4 钉住）"}
+{"turns": [{"q": "冰箱结霜"}, {"q": "多久化完", "expect": "appliance.frost", "text": "两三个小时"}], "note": "多轮追问 FOLLOWUPS"}
+{"q": "今天天气怎么样", "expect": "ABSTAIN", "note": "未命中弃权"}
+{"q": "帮我开空调", "expect": "ABSTAIN", "note": "工具意图负例"}
+{"q": "冰箱结霜是不是不用管呀", "expect": "appliance.frost", "text": "先断电，把抽屉拿出来，让霜自然化掉，擦干再通电；别用尖锐东西去撬。", "note": "形近反义疑问句不得当取消"}
+{"q": "不用除霜了", "expect": "ABSTAIN", "reason": "CANCEL", "note": "CANCEL veto"}
+{"q": "不想断电", "expect": "appliance.frost", "text": "冷藏室", "note": "VARIANTS 分支"}
+{"q": "微波炉有味", "expect": "appliance.odor", "text": "一碗水加几片柠檬，中火转三分钟，闷一会儿再擦干净，味道就散了。", "note": "FACT 规则无 style -> 兜底原句"}
+{"q": "微波炉串味", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "appliance.odor", "text": "好耶", "note": "FACT 真接线"}
+{"q": "炉腔味道", "style": {"traits": ["playful", "witty", "humorous"], "mood": {"label": "平静", "valence": 0, "arousal": 0.4}}, "expect": "appliance.odor", "text": "厨房广播", "note": "FACT 规则俏皮档"}

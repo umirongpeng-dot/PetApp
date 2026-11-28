@@ -1,0 +1,16 @@
+{"q": "课程表", "expect": "daily.schedule", "text": "课表在面板左边「班排表」那一页，按星期排好了；要改时间也在那页改。", "note": "无 style -> 事实原样，向后兼容"}
+{"q": "几点上课", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "daily.schedule", "text": "好耶", "note": "暖+活泼+开心"}
+{"q": "哪天有课", "style": {"traits": ["aloof", "taciturn", "blunt"], "mood": {"label": "烦", "valence": -0.62, "arousal": 0.7}}, "expect": "daily.schedule", "text": "就这样", "note": "冷+寡言+烦"}
+{"q": "什么时候有课", "style": {"traits": ["playful", "witty", "humorous"], "mood": {"label": "平静", "valence": 0, "arousal": 0.4}}, "expect": "daily.schedule", "text": "小管家", "note": "俏皮轴 >=0.7 走 play 覆盖"}
+{"q": "作息表", "style": {"traits": ["calm", "taciturn", "pragmatic"], "mood": {"label": "难过", "valence": -0.7, "arousal": 0.25}}, "expect": "daily.schedule", "text": "课表在面板左边「班排表」那一页，按星期排好了；要改时间也在那页改。", "note": "低话量真走 short.mid 且含事实骨架"}
+{"turns": [{"q": "课程表", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "daily.schedule", "text": "好耶"}, {"q": "课程表", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "daily.schedule", "text": "好耶"}], "note": "同输入两次同结果（框架级逐字确定性另由 audit S-4 钉住）"}
+{"turns": [{"q": "课程表"}, {"q": "周末呢", "expect": "daily.schedule", "text": "往右拉"}], "note": "多轮追问 FOLLOWUPS"}
+{"q": "今天天气怎么样", "expect": "ABSTAIN", "note": "未命中弃权"}
+{"q": "帮我设个提醒", "expect": "ABSTAIN", "note": "工具意图负例：请求动词不得被抢答"}
+{"q": "课程表是不是没用呀", "expect": "daily.schedule", "text": "课表在面板左边「班排表」那一页，按星期排好了；要改时间也在那页改。", "note": "形近反义疑问句不得当取消"}
+{"q": "不用排课了", "expect": "ABSTAIN", "reason": "CANCEL", "note": "CANCEL veto"}
+{"q": "想改时间", "expect": "daily.schedule", "text": "那一格", "note": "VARIANTS 分支"}
+{"q": "作息怎么排", "expect": "daily.fact", "text": "作息按班排表走，起床和睡觉时间在「设置」那一页调。", "note": "FACT 规则无 style -> 兜底原句"}
+{"q": "起床时间", "style": {"traits": ["warm", "lively", "talkative"], "mood": {"label": "开心", "valence": 0.72, "arousal": 0.78}}, "expect": "daily.fact", "text": "好耶", "note": "FACT 真接线：风格模板包的是 FACT"}
+{"q": "睡觉时间", "style": {"traits": ["aloof", "taciturn", "blunt"], "mood": {"label": "烦", "valence": -0.62, "arousal": 0.7}}, "expect": "daily.fact", "text": "作息按班排表走，起床和睡觉时间在「设置」那一页调。", "note": "FACT 规则冷档风格仍含事实骨架"}
+{"q": "作息不规律怎么办", "expect": "ABSTAIN", "note": "短词召回过宽回归：泛问作息不得被 daily.fact 抢答（v1.6.4 真机）"}

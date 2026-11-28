@@ -1,0 +1,15 @@
+{
+  "id": "_template",
+  "name": "空包模板（不加载，供 WorkBuddy 照抄）",
+  "domain": "sample",
+  "version": "0.0.0",
+  "framework": "^1.0",
+  "priority": 90,
+  "enabled": false,
+  "author": "",
+  "synonyms": "synonyms.txt",
+  "rules": ["rules/*.js"],
+  "selftest": "selftest.jsonl",
+  "conflictsWith": [],
+  "deps": []
+}

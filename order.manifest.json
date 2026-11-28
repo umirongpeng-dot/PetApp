@@ -1,0 +1,140 @@
+{
+  "gateMode": "SIGNATURE-ONLY",
+  "contractVersion": 1,
+  "assertIds": [
+    "A-00",
+    "A-01",
+    "A-02",
+    "A-03a",
+    "A-03b",
+    "A-04",
+    "T-01",
+    "T-02",
+    "T-03",
+    "T-04",
+    "T-05",
+    "T-06",
+    "T-07",
+    "T-08",
+    "T-09",
+    "T-10"
+  ],
+  "items": [
+    {
+      "id": "P2-R3",
+      "assertId": "A-00",
+      "consumerSig": "runClaims(claims, ctx)",
+      "consumerFile": "tools/check-full.js",
+      "dependsOn": []
+    },
+    {
+      "id": "P1-R3",
+      "assertId": "A-01",
+      "consumerSig": "runClaims(claims, ctx)",
+      "consumerFile": "tools/check-full.js",
+      "dependsOn": [
+        "P2-R3"
+      ]
+    },
+    {
+      "id": "P14-R3",
+      "assertId": "A-03b",
+      "consumerSig": "assertOutboundPayload(payload, kind)",
+      "consumerFile": "brain/concept/safety.js",
+      "dependsOn": [
+        "P1-R3"
+      ]
+    },
+    {
+      "id": "P13-R",
+      "assertId": "T-01",
+      "consumerSig": "shouldSendModel(p, cfg)",
+      "consumerFile": "brain/concept/propose.js",
+      "dependsOn": [
+        "P14-R3"
+      ]
+    },
+    {
+      "id": "P15a-R",
+      "assertId": "T-02",
+      "consumerSig": "resolve(payload, opts)",
+      "consumerFile": "brain/concept/modelChannel.js",
+      "dependsOn": [
+        "P13-R"
+      ]
+    },
+    {
+      "id": "evidence-contract",
+      "assertId": "T-03",
+      "consumerSig": "evidenceStats(g, k)",
+      "consumerFile": "brain/concept/propose.js",
+      "dependsOn": [
+        "P15a-R"
+      ]
+    },
+    {
+      "id": "P4",
+      "assertId": "T-04",
+      "consumerSig": "current(dir, key)",
+      "consumerFile": "brain/concept/revision.js",
+      "dependsOn": [
+        "evidence-contract"
+      ]
+    },
+    {
+      "id": "P17-R2",
+      "assertId": "T-05",
+      "consumerSig": "settle(dir, opts)",
+      "consumerFile": "brain/concept/settle.js",
+      "dependsOn": [
+        "P4"
+      ]
+    },
+    {
+      "id": "P12-R3",
+      "assertId": "T-06",
+      "consumerSig": "executeMerge(dir, a, b)",
+      "consumerFile": "brain/concept/cluster.js",
+      "dependsOn": [
+        "P4"
+      ]
+    },
+    {
+      "id": "P16",
+      "assertId": "T-07",
+      "consumerSig": "nameKindOf(row)",
+      "consumerFile": "brain/concept/naming.js",
+      "dependsOn": [
+        "P4"
+      ]
+    },
+    {
+      "id": "P3",
+      "assertId": "T-08",
+      "consumerSig": "snapshot(dir, now)",
+      "consumerFile": "brain/concept/routing.js",
+      "dependsOn": [
+        "P15a-R"
+      ]
+    },
+    {
+      "id": "P15b",
+      "assertId": "T-09",
+      "consumerSig": "listParallel(dir, proposalId)",
+      "consumerFile": "brain/concept/modelAssessment.js",
+      "dependsOn": [
+        "P4",
+        "P17-R2"
+      ]
+    },
+    {
+      "id": "install",
+      "assertId": "T-10",
+      "consumerSig": "install(root, opts)",
+      "consumerFile": "tools/install-code.js",
+      "dependsOn": [
+        "P15b"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 'use strict';
+const { applyConceptBias } = require('./concept/recallBias');   /* 9.x 唯一使用点 */
 /**
  * 记忆库（对应《桌宠记忆架构_讨论交接包.md》8.4 - 8.7 定稿）
  *
@@ -20,6 +21,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { tagOf, sameAbout } = require('./taxonomy');
+// 阶段1：仅导出工具类，onnxruntime-node 在 embed.js 内惰性 require，不影响无模型环境
+const { LocalEmbedder } = require('./embed');
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -39,6 +42,9 @@ const DREAM_TTL = DAY;     // 梦境缓存 TTL：昨天做梦、今天还记得�
 const RECOVER_MAX = 2;     // 单条记忆最多被梦境追回次数（历史记账用，梦境选材已改完全随机）
 const JOURNAL_BASE_P = 0.25;   // 日记触发基础概率（无心理活动时）
 const JOURNAL_MOOD_GAIN = 0.5; // 心理活动 |valence| 每点提升的触发概率
+// v0.5.1：撤掉回流件占比配额。防自我回声由既有的 journal/dream 隐私隔离完成
+//（recall / indexLine 默认排除，contextFor 加「仅你自己知道」标注，dreamRecall 的 usable 排除 journal）。
+// 再加一道配额属于叠床架屋，且对真实回流件（source:'journal'）根本不可达。
 const ACTIVE_MAX = 900;    // 活跃层上限，超出按权重淘汰
 const FORGET_MAX = 600;    // 遗忘层上限
 
@@ -129,6 +135,8 @@ function weekKey(at) {
 const INDEX_KINDS = {
   dream: '梦境', diary: '日记', forgetting: '遗忘层',
   active: '筛选记忆', mental: '心理活动', 会话: '会话',
+  // 记忆库 P1：离线语义层的宿主审阅面；单向、可丢弃、绝不进 recall
+  proposals: '提案',
 };
 
 class Memory {
@@ -141,9 +149,22 @@ class Memory {
     // 结构：二级库/<类别>/<ISO周>.md，例如 二级库/梦境/2026-W47.md
     this.indexDir = opts.indexDir || path.join(path.dirname(this.dir), '二级库');
     this.indexKinds = INDEX_KINDS;
+    // 9.x 认知层：已审阅概念账（data-dir 根/concepts.jsonl），惰性加载
+    this.conceptsPath = path.join(path.dirname(this.dir), 'concepts.jsonl');
+    this._approvedConcepts = null;
+    this._conceptsMtime = 0;
     this.indexFile = (kind, at) =>
       path.join(this.indexDir, this.indexKinds[kind] || kind, weekKey(at || this.now()) + '.md');
     this._now = typeof opts.now === 'function' ? opts.now : Date.now;
+    // 阶段1：向量召回臂（纯数值，可选）。默认关闭；思维层传 queryVec 才启用。
+    this.vecPath = opts.vecPath || path.join(this.dir, 'embeddings.json');
+    this._vecCache = null;          // { id: Float32Array } 惰性加载
+    this._vecMtime = 0;
+    // V1.0 recall 落盘节流：markUse 先改内存并标脏，满 5 次或 3 秒才 save
+    this._dirty = false;
+    this._dirtyCount = 0;
+    this._lastFlushAt = Date.now();
+    this._flushTimer = null;
     this.state = {
       version: 2,
       seq: 0,
@@ -161,6 +182,51 @@ class Memory {
   }
 
   now() { return this._now(); }
+
+  /** 9.x：读取宿主审阅通过的 concepts.jsonl（state==='approved'）；零概念返回 [] */
+  _loadApprovedConcepts() {
+    try {
+      const st = fs.statSync(this.conceptsPath);
+      if (this._approvedConcepts && st.mtimeMs === this._conceptsMtime) return this._approvedConcepts;
+      const rows = fs.readFileSync(this.conceptsPath, 'utf8').split(/\r?\n/)
+        .filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } });
+      this._approvedConcepts = rows.filter((c) => c && c.state === 'approved');
+      this._conceptsMtime = st.mtimeMs;
+      return this._approvedConcepts;
+    } catch (_) { return []; }
+  }
+
+  // === 向量召回臂（阶段1）===
+  /** 惰性加载独立向量文件；返回 null 表示向量臂不可用（自动降级词表模式） */
+  _vectors() {
+    try {
+      if (!fs.existsSync(this.vecPath)) return null;
+      const mtime = fs.statSync(this.vecPath).mtimeMs;
+      if (this._vecCache && mtime === this._vecMtime) return this._vecCache;
+      const raw = JSON.parse(fs.readFileSync(this.vecPath, 'utf8'));
+      const map = new Map();
+      const vecs = raw.vectors || {};
+      for (const id of Object.keys(vecs)) {
+        const arr = vecs[id];
+        if (!Array.isArray(arr)) continue;
+        const f = new Float32Array(arr.length);
+        let norm = 0;
+        for (let i = 0; i < arr.length; i++) { f[i] = arr[i]; norm += f[i] * f[i]; }
+        norm = Math.sqrt(norm) || 1;
+        for (let i = 0; i < f.length; i++) f[i] /= norm;
+        map.set(id, f);
+      }
+      this._vecCache = map;
+      this._vecMtime = mtime;
+      return map;
+    } catch (e) {
+      console.error('[memory] 向量索引加载失败，退回词表:', e.message);
+      return null;
+    }
+  }
+
+  /** 倒数排名融合常数（阶段0标定：c=5，rank1/rank12 权重差 65%） */
+  rrfC() { return 5; }
 
   // === 存取 ===
   load() {
@@ -236,6 +302,25 @@ class Memory {
   }
 
   save() {
+    /* v0.8.2 */
+    // 磁盘比内存新（外部迁移刚落盘）→ 先合并迁移结果，不盲写内存态。
+    // 修 v0.8.1 回执：00:00 日结把 e20 重复 / 17 条旧 journal 倒灌回来。
+    try {
+      if (fs.existsSync(this.statePath)) {
+        const disk = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+        const dStamp = disk && disk.meta && disk.meta.migrationStamp;
+        const mStamp = this.state && this.state.meta && this.state.meta.migrationStamp;
+        if (dStamp && dStamp !== mStamp) {
+          this.state.meta = Object.assign({}, this.state.meta, disk.meta);
+          if (Array.isArray(disk.active) && disk.active.length < (this.state.active || []).length) {
+            const seen = new Set();
+            this.state.active = disk.active.filter((e) => {
+              if (seen.has(e.id)) return false; seen.add(e.id); return true;
+            });
+          }
+        }
+      }
+    } catch (_) { /* 磁盘不可读 → 保持原行为 */ }
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       fs.writeFileSync(this.statePath, JSON.stringify(this.state));
@@ -243,6 +328,33 @@ class Memory {
       console.error('[memory] 状态保存失败:', e.message);
     }
     this.syncIndexSnapshot();
+  }
+
+  // V1.0：recall 的 markUse 只改内存 + 标脏，避免每次检索全量落盘。
+  // 语义不变：uses/lastUse 已写入内存，下一次 recall 立即可见；落盘延迟 ≤3s。
+  markDirty() {
+    this._dirty = true;
+    this._dirtyCount = (Number(this._dirtyCount) || 0) + 1;
+    if (this._dirtyCount >= 5 || Date.now() - (this._lastFlushAt || 0) >= 3000) {
+      this.flushPending();
+      return;
+    }
+    if (!this._flushTimer) {
+      const self = this;
+      this._flushTimer = setTimeout(() => self.flushPending(), 3000);
+      if (this._flushTimer && typeof this._flushTimer.unref === 'function') this._flushTimer.unref();
+    }
+  }
+
+  // V1.0：导出供 main.js 在 process exit 前调用（main.js 由他人改，此处只导出）。
+  flushPending() {
+    if (this._flushTimer) { clearTimeout(this._flushTimer); this._flushTimer = null; }
+    if (!this._dirty) return false;
+    this._dirty = false;
+    this._dirtyCount = 0;
+    this._lastFlushAt = Date.now();
+    this.save();
+    return true;
   }
 
   // === 二级库（面向宿主检索的分类存档，统一 Markdown；总库 events/* 不动）===
@@ -587,7 +699,8 @@ class Memory {
       topics: Array.isArray(e.topics) ? e.topics.slice(0, 8) : auto.topics.slice(0, 8),
       initWeight: Number(e.initWeight) > 0 ? Number(e.initWeight) : preset.initWeight,
       halfLife: Number(e.halfLife) > 0 ? Number(e.halfLife) : preset.halfLife,
-      meta: e.meta || null,
+      // 阶段1：向量待嵌入标记（写入链零模型，只置布尔；由离线 embed-build 补齐后清除）
+      meta: Object.assign({}, e.meta || {}, { embeddingPending: true }),
     };
     try {
       fs.mkdirSync(this.eventDir, { recursive: true });
@@ -619,7 +732,8 @@ class Memory {
     const B = init * A;
     const recent = this._recentBonus(entry, now, halfLife, init);
     const weight = B + recent + hostBoost;
-    const forgotten = B + recent < F.forgetK * init; // 硬加权不参与判定
+    // V1.0：B<0（衰减越过零点）直接判遗忘，负权重不再进入召回候选；pin 分支不受影响
+    const forgotten = B < 0 || B + recent < F.forgetK * init; // 硬加权不参与判定
     return { A, B, recent, weight, forgotten };
   }
 
@@ -749,6 +863,9 @@ class Memory {
   }
 
   _upsertActive(evt, { immediate } = {}) {
+    // 记忆库 P1：心理活动/梦境的审计副本只留在 append-only 总库，
+    // 不进 active / recall / 梦境选材；二级库仍是唯一的宿主阅览面。
+    if (evt && evt.meta && evt.meta.auditOnly) return;
     const list = this.state.active;
     if (evt.kind === 'dream') {
       // 梦境产物：独立缓存，TTL 到期硬删，不进遗忘层
@@ -764,13 +881,25 @@ class Memory {
       hit.initWeight = Math.min(hit.initWeight * 1.08, 3.0); // 重复出现略增强重要性（饱和）
       // 日记同日合并：刷新心理活动与触发信息，避免情绪变化被吞掉
       if (evt.source === 'journal' && evt.meta) {
-        hit.meta = evt.meta;
+        // 记忆库 P1：血缘并集。原实现直接覆盖，多代回流只留最后一条。
+        const oldParents = (hit.meta && Array.isArray(hit.meta.parentIds)) ? hit.meta.parentIds : [];
+        const newParents = Array.isArray(evt.meta.parentIds) ? evt.meta.parentIds : [];
+        hit.meta = Object.assign({}, evt.meta, {
+          parentIds: Array.from(new Set(oldParents.concat(newParents).map(String))).slice(0, 30),
+        });
         hit.initWeight = Math.max(hit.initWeight, evt.initWeight);
       }
       this.save();
       return;
     }
-    list.push(this._entryFrom(evt));
+    // V1.0：历史回填（at 在过去）或长时间未用事件不得带着负权重进入活跃层。
+    const entry = this._entryFrom(evt);
+    if (this.weightOf(entry, this.now()).forgotten) {
+      this.state.forgetting.push(entry);
+      this.save();
+      return;
+    }
+    list.push(entry);
     this._supersede(evt);
     this._trimActive();
     this.save();
@@ -876,13 +1005,20 @@ class Memory {
    * @param {object} o { k, layer:'active'|'forgetting', allowJournal, markUse }
    */
   recall(query, o = {}) {
+    const concepts = Array.isArray(o.concepts) ? o.concepts : this._loadApprovedConcepts();
     const now = o.now || this.now();
     const k = Math.max(1, Math.min(12, o.k || 4));
     const words = tokenize(query);
     const q = tagOf(query);                     // 查询侧也走同一套标签体系
     const pool = o.layer === 'forgetting' ? this.state.forgetting : this.state.active;
     const onlyTags = Array.isArray(o.tags) && o.tags.length ? o.tags : null; // 按标签定向检索
-    if (!words.length && !q.entities.length && !q.topics.length && !onlyTags) return [];
+    // 阶段1：启用向量臂时，queryVec 本身即可作为召回依据（扩张词表未命中的语义相关条目）
+    const qv = o.queryVec;
+    let qvNorm = 0;
+    if (qv && qv.length) for (let i = 0; i < qv.length; i++) qvNorm += qv[i] * qv[i];
+    const vmap = (qv && qv.length && qvNorm > 0) ? this._vectors() : null;
+    const vecOn = Boolean(vmap && vmap.size);
+    if (!words.length && !q.entities.length && !q.topics.length && !onlyTags && !vecOn) return [];
     const out = [];
     for (const e of pool) {
       // 日记隔离：一般对话永不检索，只有宿主主动提及日记时才允许（8.6-4）
@@ -899,15 +1035,57 @@ class Memory {
       const eHit = q.entities.filter((x) => ents.includes(x)).length;
       const tHit = q.topics.filter((x) => tops.includes(x)).length;
       const wHits = words.filter((t) => (e.tags || []).includes(t) || text.includes(t));
-      if (!eHit && !tHit && !wHits.length && !tagHit) continue; // 标签召回：无命中不进候选
+      const hasVec = vecOn && vmap.has(String(e.id));
+      if (!eHit && !tHit && !wHits.length && !tagHit && !hasVec) continue; // 阶段1：纯向量命中也可进候选
       const wordRate = wHits.length / Math.min(words.length || 1, 12);
       const rel = Math.min(1.5, eHit * 0.7 + tHit * 0.4 + wordRate * 0.35 + tagHit * 0.5);
       const w = this.weightOf(e, now);
       if (w.forgotten && o.layer !== 'forgetting') continue;
+      // V1.0：常规检索负权重恒不召回；显式遗忘层检索仍可用于宿主回收/梦境选材。
+      if (!(w.weight > 0) && o.layer !== 'forgetting') continue;
       const bias = this.biasOf(e, now);
-      const score = w.weight * (1 + 0.7 * rel) * (1 + bias);
+      const scoreWeight = o.layer === 'forgetting' ? Math.max(0.0001, Math.abs(w.weight)) : w.weight;
+      const score = scoreWeight * (1 + 0.7 * rel) * (1 + bias);
       out.push({ entry: e, score, weight: w.weight, hits: eHit + tHit + wHits.length, eHit, tHit, bias });
     }
+    // 阶段1：向量臂（可选）——queryVec 由思维层提供，本地向量缺失则原样返回词表结果
+    if (vecOn) {
+      const norm = Math.sqrt(qvNorm);
+      // 候选池中每条 entry 的向量余弦（缺失向量的条目词表分保留，向量项记 0）
+      const cosOf = new Map();
+      for (const r of out) {
+        const v = vmap.get(String(r.entry.id));
+        if (!v) continue;
+        let dot = 0, n = Math.min(v.length, qv.length);
+        for (let i = 0; i < n; i++) dot += v[i] * qv[i];
+        cosOf.set(r.entry.id, dot / norm);
+      }
+      // 词表路 ranking（按现有 score 降序）
+      const lexSorted = out.slice().sort((a, b) => b.score - a.score);
+      const rankLex = new Map();
+      lexSorted.forEach((r, i) => rankLex.set(r.entry.id, i + 1));
+      // 向量路 ranking（按 cos 降序，仅向量命中条目）
+      const vecSorted = Array.from(cosOf.entries()).sort((a, b) => b[1] - a[1]);
+      const rankVec = new Map();
+      vecSorted.forEach(([id], i) => rankVec.set(id, i + 1));
+      const C = this.rrfC();
+      // RRF 融合：未命中路不贡献分数；vecFilter 阶段0裁定不设（保留字段供审计）
+      for (const r of out) {
+        const rl = rankLex.get(r.entry.id) || 0;
+        const rv = rankVec.get(r.entry.id) || 0;
+        const rrf = (rl ? 1 / (C + rl) : 0) + (rv ? 1 / (C + rv) : 0);
+        // V1.0 量纲对齐：rrf 上界 2/(C+1)=0.333，乘 (C+1) 归一到 [0,2]，
+        // 再乘 initWeight 使其与词表臂 score=w.weight*(1+0.7rel)*(1+bias) 同量级；
+        // 钳到 [0,2]，recallBias 的 0.3 上限在两臂中百分比一致，不再被 RRF 小数放大。
+        const initW = Number(r.entry.initWeight) > 0 ? Number(r.entry.initWeight) : 0.5;
+        r.score = Math.min(2, rrf * (C + 1) * initW);
+        r.vecCos = cosOf.has(r.entry.id) ? cosOf.get(r.entry.id) : null;
+        r.vecRank = rv || null;
+        r.lexRank = rl || null;
+      }
+    }
+
+    applyConceptBias(out, concepts);   /* 9.x 唯一使用点 */
     out.sort((a, b) => b.score - a.score);
     const top = out.slice(0, k);
     if (o.markUse !== false) {
@@ -915,7 +1093,7 @@ class Memory {
         r.entry.uses = (r.entry.uses || []).concat(now).slice(-50);
         r.entry.lastUse = now; // 每次使用重置衰减计时
       }
-      if (top.length) this.save();
+      if (top.length) this.markDirty(); // V1.0：替代每次 save() 全量落盘，内存立即可见
     }
     return top.map((r) => ({
       id: r.entry.id, text: r.entry.text, tags: r.entry.tags,
@@ -924,6 +1102,8 @@ class Memory {
       source: r.entry.source, kind: r.entry.kind, at: r.entry.at,
       score: Number(r.score.toFixed(3)), weight: Number(r.weight.toFixed(3)),
       bias: r.bias, hits: r.hits, eHit: r.eHit, tHit: r.tHit,
+      vecCos: r.vecCos == null ? null : Number(r.vecCos.toFixed(4)),
+      vecRank: r.vecRank || null, lexRank: r.lexRank || null,
     }));
   }
 
@@ -1014,6 +1194,9 @@ class Memory {
    */
   dreamRecall({ rng = Math.random } = {}) {
     const now = this.now();
+    // 隐私隔离（8.6-4）：pin / 梦境产物 / 日记一律不进梦境选材。
+    // 这就是「不把回流件再回流」的既有保证；meta.provenance / parentIds 仅作血缘留痕，
+    // 不参与筛选。v0.5.1 撤掉了对真实回流件不可达的配额分支。
     const usable = (e) => !e.pin && e.kind !== 'dream' && e.source !== 'journal';
     const forget = this.state.forgetting.filter(usable);
     const active = this.state.active.filter(usable);
@@ -1051,7 +1234,8 @@ class Memory {
    * 心理活动赋值进 meta，并影响内容权重：|valence| 越大，initWeight 越高。
    * @param {{text:string, mental?:object, force?:boolean, rng?:Function, at?:number}} o
    */
-  journalWrite({ text, mental = null, force = false, rng = Math.random, at } = {}) {
+  journalWrite({ text, mental = null, force = false, rng = Math.random, at,
+                 parentIds = [], provenance = 'reflux' } = {}) {
     const body = String(text || '').trim();
     if (!body) return { written: false, reason: 'empty' };
     const decision = this.journalShouldWrite({ mental, force, rng });
@@ -1064,11 +1248,18 @@ class Memory {
       at: Number(at) || this.now(),
       initWeight: PRESETS.journal.initWeight * (1 + v), // 情绪越强，日记权重越高
       meta: {
-        mental: mental ? {
+        // V1.0：保留旧三字段形状，扩展字段只在存在时写入（兼容历史审阅脚本与面板）
+        mental: mental ? Object.assign({
           valence: Number(mental.valence) || 0,
           label: String(mental.label || ''),
           sign: Number(mental.sign) || 0,
-        } : null,
+        }, (mental.arousal !== undefined ? { arousal: Number(mental.arousal) || 0 } : {}),
+          (mental.origin !== undefined ? { origin: String(mental.origin || '') } : {}),
+          (mental.baseline !== undefined ? { baseline: mental.baseline } : {}),
+          (mental.event !== undefined ? { event: mental.event } : {})) : null,
+        // 主线 E：血缘。这条回流件来自哪几条原始记忆、被回流了几代，可追溯、可配额
+        parentIds: (Array.isArray(parentIds) ? parentIds : []).slice(0, 30).map(String),
+        provenance: String(provenance || 'reflux'),
         trigger: decision.reason,
         probability: decision.p,
       },
@@ -1185,11 +1376,12 @@ class Memory {
     const active = [];
     const forgetting = [];
     const seen = new Set();
-    let replayed = 0, skippedTomb = 0, skippedDialogue = 0;
+    let replayed = 0, skippedTomb = 0, skippedDialogue = 0, skippedAudit = 0;
     for (const f of days) {
       for (const evt of this.readEvents(f.replace(/\.jsonl$/, ''))) {
         if (!evt || evt.id == null) continue;
         if (tombs.has(evt.id)) { skippedTomb++; continue; }
+        if (evt.meta && evt.meta.auditOnly) { skippedAudit++; continue; }
         if (evt.kind === 'dialogue' || (evt.meta && evt.meta.dialogue)) { skippedDialogue++; continue; }
         const key = this._mergeKey(evt);
         if (seen.has(key)) continue; // 与 packDay 一致：同类去重，保留首条
@@ -1202,7 +1394,7 @@ class Memory {
     }
     const result = {
       dryRun, applied: !dryRun, tombstones: tombs.size, replayed,
-      skippedTomb, skippedDialogue,
+      skippedTomb, skippedDialogue, skippedAudit,
       active: active.length, forgetting: forgetting.length,
     };
     if (!dryRun) {
@@ -1383,7 +1575,7 @@ class Memory {
       packedDays: this.state.packedDays.length,
       audit: this.state.audit.length,
       bias: { white: this.state.bias.white.length, gray: this.state.bias.gray.length },
-      topWeight: this.state.active.slice(0, 50).map((e) => this.weightOf(e, now).weight).sort((a, b) => b - a)[0] || 0,
+      topWeight: this.state.active.map((e) => this.weightOf(e, now).weight).sort((a, b) => b - a)[0] || 0,
       dir: this.dir,
     };
   }
@@ -1392,6 +1584,7 @@ class Memory {
 }
 
 module.exports = {
-  Memory, PRESETS, KINDS, KIND_ALIAS, tokenize, dayKey, scoreStrength, tagOf,
+  Memory, PRESETS, KINDS, KIND_ALIAS, tokenize, dayKey, weekKey, scoreStrength, tagOf,
   HOUR, DAY, DECAY_CAP, FORGET_K, BIAS_CAP, RECOVER_MAX, DREAM_TTL, JOURNAL_BASE_P, JOURNAL_MOOD_GAIN,
+  LocalEmbedder,
 };

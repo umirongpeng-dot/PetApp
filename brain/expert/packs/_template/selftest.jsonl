@@ -1,0 +1,2 @@
+{"turns":[{"q":"示例关键词","expect":"example.hello"}],"note":"命中"}
+{"turns":[{"q":"无关问题","expect":"ABSTAIN"}],"note":"弃权"}
