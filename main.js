@@ -85,6 +85,83 @@ const biliModel = require('./brain/biliModel');
 const biliWhale = require('./brain/biliWhale');
 /* BILI-PET-INJECT taste-helper */
 const biliTaste = require('./brain/biliTaste');
+/* BILI-L3-INJECT require —— 全部防御式，缺失不影响原行为 */
+let biliL3 = null, biliSourceL3 = null, biliChooseL3 = null, biliConsolidateL3 = null, biliMemoryL3 = null;
+try { biliL3 = require('./brain/biliBrowseLoop'); } catch (_) {}
+try { biliSourceL3 = require('./brain/biliSource'); } catch (_) {}
+try { biliChooseL3 = require('./brain/biliChoose'); } catch (_) {}
+try { biliConsolidateL3 = require('./brain/biliConsolidate'); } catch (_) {}
+try { biliMemoryL3 = require('./brain/biliMemory'); } catch (_) {}
+
+/* 红 5a：登录态缓存。复用现有 bili:login:status 的官方 nav 校验语义，
+ * 失败 / 未初始化一律 false 或 unknown（fail-closed），绝不用「凭据文件存在」冒充已登录。 */
+let biliLoginCache = { at: 0, logged: false };
+async function biliLoginProbe() {
+  if (Date.now() - biliLoginCache.at < 5 * 60 * 1000 && biliLoginCache.at > 0) return biliLoginCache.logged;
+  // main.js 头部没有 require('os')；照现有 bili:login:status 的局部引入风格，避免 ReferenceError
+  const f = path.join(require('os').homedir(), '.bili-ai', 'credentials.json');
+  let logged = false;
+  try {
+    const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const res = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+      headers: { cookie: 'SESSDATA=' + c.sessdata + '; bili_jct=' + c.bili_jct, 'user-agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(10000),
+    });
+    const j = await res.json();
+    logged = !!(j && j.data && j.data.isLogin === true);
+  } catch (_) { logged = false; }
+  biliLoginCache = { at: Date.now(), logged };
+  return logged;
+}
+
+/* P0.5：无聊累积器。宿主在心跳里更新 lastHostActivityAt，idle 随空闲时间上涨，
+ * 这是「偶尔逛一下」的节律来源；常数 boredom 已被裁决 1.2 判死。 */
+let biliLastHostActivityAt = Date.now();
+function biliIdle() {
+  return biliL3 ? biliL3.idleAccumulator({
+    idleMinutes: (Date.now() - biliLastHostActivityAt) / 60000, fullAtMinutes: 90,
+  }) : 0;
+}
+
+let biliLoop = null;
+function getBiliLoop() {
+  if (biliLoop) return biliLoop;
+  if (!biliL3 || !biliSourceL3 || !biliMemoryL3) return null;
+  const cfg = (config && config.biliBrowse) || {};
+  biliLoop = biliL3.createLoop({
+    cfg: Object.assign({
+      enabled: false,            // 宿主显式 setEnabled 才进 ODD
+      maxPerDay: 2,              // 灰度先小流量
+      refractoryMs: 45 * 60 * 1000,
+      assumeFreeSchedule: false, // 红 5a：默认 fail-closed
+      driveMin: 0.2,             // v3：按真实 motivation.compute(~0.252) 校准，勿改回 0.35
+      privacy: 'tombstone',
+    }, cfg),
+    dir: DATA_DIR,
+    deps: {
+      source: biliSourceL3.createSource({
+        cfg: { cliDir: process.env.PET_BILI_CLI_DIR || path.join(__dirname, '..', '..') },
+        deps: { parse: require('./brain/biliParse') },
+      }),
+      choose: biliChooseL3,
+      memory,
+      whale: biliWhale,
+      taste: biliTaste,
+      model: biliModel,
+      persona: () => (persona && persona.profile) || null,
+      mental: () => (typeof currentMental === 'function' ? currentMental()
+        : ((typeof mstate !== 'undefined' && mstate.read) ? mstate.read() : null)),
+      scheduler: scheduler || null,           // main.js L397 的真实变量名；缺失 → ODD 记 schedule-unknown 并否决
+      loggedIn: () => (biliLoginCache.at > 0 ? biliLoginCache.logged : undefined),
+      boredom: biliIdle,                      // 函数型 deps：ctx() 会调用，不再 Number(fn)=NaN→0.2
+      novelty: () => 0.35,
+      energy: () => 0.7,
+      warmth: () => 0,
+      hostFocus: () => false,
+    },
+  });
+  return biliLoop;
+}
 function biliTasteBias() {
   try {
     const prof = (persona && persona.profile) || null;
@@ -2378,6 +2455,17 @@ function startHttpServer(port, attempt = 0) {
     const petId = query.get('pet');
     if (req.method === 'POST') {
       const data = await body();
+      /* LAUNCHER-PORT：供外部启动器打开面板 / 优雅退出（均需 token） */
+      if (url.pathname === '/panel') {
+        const kind = String(data.kind || 'chat');
+        try { openPanel(kind, petId || ''); return json(200, { ok: true, kind }); }
+        catch (err) { return json(500, { ok: false, error: err.message }); }
+      }
+      if (url.pathname === '/quit') {
+        json(200, { ok: true, quitting: true });
+        setTimeout(() => { try { app.quit(); } catch (_) {} }, 200);
+        return;
+      }
       if (url.pathname === '/anim') {
         return json(200, { ok: sendCommand(petId, { type: 'anim', name: String(data.name || '') }) });
       }
@@ -2443,25 +2531,14 @@ function registerIpc() {
   ipcMain.handle('bili:modelScore', async (_e, material) => {
     try {
       const base = biliWhale.normalize(material || {});
-      const lmCfg = config.localModel || {};
       let r = null;
-      // 优先用对话页已连接的本地模型（可自动拉起），失败再用云端 API 配置
-      if (lmCfg.file && fs.existsSync(lmCfg.file)) {
-        r = await biliModel.scoreWithModel(base, {
-          baseURL: lmCfg.baseURL || 'http://127.0.0.1:8080/v1', model: path.basename(lmCfg.file, '.gguf'),
-          apiKey: '', timeoutMs: 30000,
-          fetchImpl: async (url, opts) => {
-            const conn = await localModel.ensureConnected({ model: lmCfg.file, baseURL: lmCfg.baseURL || '' });
-            if (!conn.ok) throw new Error('本地模型未就绪');
-            const body = JSON.parse(opts.body);
-            body.model = conn.model;
-            return fetch(conn.baseURL.replace(/\/+$/, '') + '/chat/completions',
-              Object.assign({}, opts, { body: JSON.stringify(body) }));
-          },
-        });
-      }
-      const cc = (config.chat && config.chat.baseURL) ? config.chat : { baseURL: 'http://127.0.0.1:8090/v1', model: 'local', apiKey: 'local' };
-      if (!r) r = await biliModel.scoreWithModel(base, { baseURL: cc.baseURL, model: cc.model, apiKey: cc.apiKey, timeoutMs: 30000 });
+      // O5：删掉无人消费的 fetchImpl 组装。scoreWithModel 只认安全白名单 + llmGateway，
+      // 模型不可用由下方降级启发式兜底；本地服务拉起不属 B站评分职责。
+      const cc = (config.chat && config.chat.baseURL) ? config.chat : {};
+      r = await biliModel.scoreWithModel(base, {
+        baseURL: cc.baseURL || 'http://127.0.0.1:8090/v1',
+        model: cc.model || 'local', apiKey: cc.apiKey || '', timeoutMs: 30000,
+      });
       if (!r) { const f = biliTaste.adjust(biliWhale.score(material || {}), biliTasteBias()); return { ok: true, source: 'heuristic', total: f.total, parts: f.parts, taste: f.taste, reason: '模型不可用，降级启发式' }; }
       return { ok: true, source: 'model', total: r.total, parts: r.parts, reason: r.reason };
     } catch (err) { return { ok: false, error: err.message }; }
@@ -2566,6 +2643,93 @@ function registerIpc() {
       state: fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { shared: [], dayCount: {} } }; }
     catch (err) { return { ok: false, error: err.message }; }
   });
+/* BILI-L3-INJECT ipc —— 只管自主浏览的开关、可解释性与手动分享记账，不碰任何写动作 */
+ipcMain.handle('bili:browse:start', async () => {
+  const L = getBiliLoop();
+  if (!L) return { ok:false, degraded:true, reason:'l3-module-missing', fallback:'manual' };
+  try { await biliLoginProbe(); } catch (_) {}
+  const e = L.setEnabled(true);        // 1.6：按钮真的开总开关
+  const s = L.start();                 // 返回真实 odd，不再乐观 note
+  return { ok:true, started:s, enabled:e.enabled, odd:s.odd, reason:s.text,
+    note: s.odd.ok ? '已进入 ODD' : '未进入 ODD：' + s.text };
+});
+ipcMain.handle('bili:browse:stop', () => {
+  const L = getBiliLoop(); return L ? { ok:true, stopped:L.stop() } : { ok:false, reason:'l3-module-missing' };
+});
+ipcMain.handle('bili:browse:setEnabled', (_e, v) => {
+  const L = getBiliLoop(); return L ? L.setEnabled(v) : { ok:false, reason:'l3-module-missing' };
+});
+ipcMain.handle('bili:browse:takeover', (_e, reason) => {
+  const L = getBiliLoop();
+  return L ? L.takeover(reason || 'host') : { ok:false, reason:'l3-module-missing' };
+});
+ipcMain.handle('bili:browse:resume', () => {
+  const L = getBiliLoop(); return L ? L.resume() : { ok:false, reason:'l3-module-missing' };
+});
+ipcMain.handle('bili:browse:status', () => {
+  const L = getBiliLoop();
+  return L ? L.status() : { ok:false, degraded:true, reason:'l3-module-missing', fallback:'manual' };
+});
+/* O7：理由上浮 —— 面板渲染 oddReasonText；每日主动汇总 ≤1 条 */
+ipcMain.handle('bili:browse:reason', () => {
+  const L = getBiliLoop();
+  return L ? { ok:true, text:L.status().oddReasonText, odd:L.status().odd }
+           : { ok:false, reason:'l3-module-missing' };
+});
+ipcMain.handle('bili:browse:summary', () => {
+  const L = getBiliLoop(); return L ? L.dailySummary() : { ok:false, reason:'l3-module-missing' };
+});
+ipcMain.handle('bili:browse:trace', (_e, opt) => {
+  try {
+    const f = path.join(DATA_DIR, 'biliWhale', 'biliBrowseTrace.jsonl');
+    const n = Math.max(1, Math.min(50, Number(opt && opt.n) || 20));
+    const rows = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean)
+      .map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean).slice(-n) : [];
+    return { ok:true, rows };
+  } catch (err) { return { ok:false, error:err.message }; }
+});
+/* O3'：宿主用 tools/bili-cli.js 手动发完动态后点一下，7 天去重当场生效。
+ * 本 IPC 不发送任何 B站请求，只记账；recordShare 因此不再零调用。 */
+ipcMain.handle('bili:share:record', (_e, o) => {
+  const L = getBiliLoop();
+  if (!L || !biliWhale) return { ok:false, reason:'l3-module-missing' };
+  try {
+    const bv = String((o && o.bvid) || '').trim();
+    if (!/^BV[0-9A-Za-z]{10}$/.test(bv)) return { ok:false, reason:'bad-bvid' };
+    const scored = biliWhale.score((o && o.material) || {});
+    scored.bvid = bv;
+    return L.recordShare(Object.assign(scored, { bvid:bv, total:(o && o.total) || scored.total }));
+  } catch (err) { return { ok:false, error:err.message }; }
+});
+ipcMain.handle('bili:choose', (_e, payload) => {
+  if (!biliChooseL3) return { ok:false, degraded:true, reason:'choose-missing' };
+  try {
+    const ov = biliMemoryL3 ? biliMemoryL3.readTaste(DATA_DIR, Date.now(), {}) : { likes:[], dislikes:[] };
+    const r = biliChooseL3.choose(Object.assign({}, payload, {
+      persona: (persona && persona.profile) || null,
+      mental: (typeof currentMental === 'function' ? currentMental() : null) || {},
+      tasteOverlay: ov,
+    }));
+    return { ok:true, choice:r };
+  } catch (err) { return { ok:false, degraded:true, error:err.message, fallback:'manual' }; }
+});
+ipcMain.handle('bili:consolidate:dayRoll', () => {
+  if (!biliConsolidateL3) return { ok:false, degraded:true, reason:'consolidate-missing' };
+  try {
+    const C = biliConsolidateL3.createConsolidator({ dir:DATA_DIR, deps:{ memory, whale:biliWhale } });
+    // O4'：候选文本取 title/trace，隐私档不动；只发起不写回
+    return C.dayRoll({ mental:(typeof currentMental === 'function' ? currentMental() : {}) || {},
+      state:memory.state, dreamCandidates:[] });
+  } catch (err) { return { ok:false, degraded:true, error:err.message }; }
+});
+ipcMain.handle('bili:feedback', (_e, o) => {
+  if (!biliConsolidateL3) return { ok:false, degraded:true, reason:'consolidate-missing' };
+  try {
+    const C = biliConsolidateL3.createConsolidator({ dir:DATA_DIR });
+    const r = C.feedback({ like:(o && o.like) || [], dislike:(o && o.dislike) || [] });
+    return Object.assign(r, { consumedBy:'biliMemory.readTaste → loop.tasteOverlay → choose.overlayTaste' });
+  } catch (err) { return { ok:false, error:err.message }; }
+});
   // === 安装位置 / 记忆地址 / 开机自启 ===
   /* v0.8.1 */
   // 动画选择：拉取式，天然有序，不做 onAffect 推送（避开慢响应覆盖新数据）

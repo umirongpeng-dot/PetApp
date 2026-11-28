@@ -553,6 +553,19 @@
         <div class="row"><button id="biliScore" class="plain">离线评分</button><button id="biliModel" class="plain">本地模型评分</button><button id="biliIngest" class="primary">写入记忆+日记</button><button id="biliSnap" class="plain">看快照</button></div>
         <div class="row"><span id="biliOut" class="hint"></span><span id="biliModelOut" class="hint"></span><span id="biliIngestOut" class="hint"></span></div>
         <div id="biliResult" class="opt-out">评分结果显示在这里。</div></div>
+<div class="opt-card"><h3>④ 自主浏览（L3 · 可随时接管）</h3>
+  <div class="hint">ODD 内桌宠自己决定看什么；睡眠/上课/预算耗尽/登录态未知会自动退回手动模式，理由如实显示。绝不自动评论或私信。</div>
+  <div class="row">
+    <button id="biliL3Start" class="plain">开始自主浏览</button>
+    <button id="biliL3Stop" class="plain">暂停</button>
+    <button id="biliL3Takeover" class="primary">立即接管</button>
+    <button id="biliL3Trace" class="plain">看决策 trace</button>
+    <button id="biliL3ShareRecord" class="plain">记录一次手动分享</button>
+    <span id="biliL3Out" class="hint"></span>
+  </div>
+  <div class="row"><input id="biliL3ShareBv" placeholder="手动分享过的 BV 号" style="width:230px"/></div>
+  <div id="biliL3Result" class="opt-out">决策轨迹与理由显示在这里。</div>
+</div>
       </section>
     </main>
     <script src="panel.js"></script>
